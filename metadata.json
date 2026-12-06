@@ -1,0 +1,6 @@
+{
+  "name": "บ้านน้องหมี — ระบบกิจวัตรและยืม-คืนมือถือ",
+  "description": "เว็บแอปพลิเคชันจัดการตารางกิจวัตรประจำวัน การเช็คอิน และระบบยืม-คืนมือถือของเด็กๆ ทั้ง 15 คน",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

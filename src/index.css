@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Prompt", system-ui, sans-serif;
+  --font-sans: "Anuphan", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-cream-bg: #FFFBEB;
+  --color-lemon-bg: #FEF9C3;
+  --color-pink-border: #FCE7F3;
+  --color-pink-soft: #FDF2F8;
+  --color-pink-mid: #F9A8D4;
+  --color-pink-main: #F472B6;
+  --color-pink-deep: #DB2777;
+  --color-cocoa: #4A2511;
+  --color-cocoa-muted: #7C4D33;
+
+  --container-tablet: 640px;
+  --container-desktop: 1024px;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #FEF9C3;
+    color: #4A2511;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Soft pastel yellow gradient background across the viewport */
+.pastel-canvas {
+  background: radial-gradient(circle at 12% 8%, #FFFBEB 0%, #FEF9C3 48%, #FEF3C7 100%);
+  min-height: 100dvh;
+}
+
+/* Tactile button press and tabular figures */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.animate-shake {
+  animation: shake 0.32s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes mode-blink {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 4px 18px rgba(244, 114, 182, 0.34), 0 0 0 2px rgba(244, 114, 182, 0.28);
+  }
+  50% {
+    opacity: 0.38;
+    box-shadow: 0 2px 8px rgba(244, 114, 182, 0.1), 0 0 0 0px rgba(244, 114, 182, 0);
+  }
+}
+
+.animate-mode-blink {
+  animation: mode-blink 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shake,
+  .animate-mode-blink {
+    animation: none;
+  }
+}
