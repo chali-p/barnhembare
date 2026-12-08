@@ -16,6 +16,8 @@ import {
 } from './components/CaregiverShiftModal';
 import { ChangePinModal } from './components/ChangePinModal';
 import { DynamicActionGrid } from './components/DynamicActionGrid';
+import { FestivalAmbientBackdrop } from './components/FestivalAmbientBackdrop';
+import { FestivalThemeModal } from './components/FestivalThemeModal';
 import {
   GoogleSheetConfirmModal,
   GoogleSheetConfirmRequest,
@@ -144,6 +146,7 @@ import {
   getEffectiveTimestampMs,
   getShiftWindowMsForDate,
 } from './utils/caregiverSchedule';
+import { resolveActiveBearFestival } from './utils/bearFestivals';
 import { getLaundryScheduleForDate } from './utils/laundrySchedule';
 import {
   calculateSchoolLateFee,
@@ -172,6 +175,7 @@ export default function App() {
   const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
   const [offHoursOpen, setOffHoursOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
+  const [festivalModalOpen, setFestivalModalOpen] = useState(false);
   const [mockTimeModalOpen, setMockTimeModalOpen] = useState(false);
   const [adminPinOpen, setAdminPinOpen] = useState(false);
   const [adminAccountRole, setAdminAccountRole] = useState<AdminAccountRole>('admin');
@@ -434,6 +438,30 @@ export default function App() {
     [clock.dateKey, state.members]
   );
 
+  const festivalInfo = useMemo(
+    () => resolveActiveBearFestival(clock.dateKey, state.settings.festivalThemeOverride),
+    [clock.dateKey, state.settings.festivalThemeOverride]
+  );
+
+  const themeCssVars = useMemo(() => {
+    const p = festivalInfo.theme.palette;
+    return {
+      ['--theme-canvas-gradient']: p.canvasGradient,
+      ['--theme-canvas-bg']: p.canvasBgHex,
+      ['--theme-primary']: p.primaryBgHex,
+      ['--theme-primary-hover']: p.primaryHoverHex,
+      ['--theme-primary-text']: p.primaryTextHex,
+      ['--theme-card-border']: p.cardBorderHex,
+      ['--theme-divider']: p.dividerHex,
+      ['--theme-soft-bg']: p.softBgHex,
+      ['--theme-soft-border']: p.softBorderHex,
+      ['--theme-accent-text']: p.accentTextHex,
+      ['--theme-pending-bg']: p.pendingBgHex,
+      ['--theme-pending-border']: p.pendingBorderHex,
+      ['--theme-pending-ring']: p.pendingRingRgba,
+    } as React.CSSProperties;
+  }, [festivalInfo.theme.palette]);
+
   const handleConfirmCheckIn = useCallback(
     async (
       member: Member,
@@ -633,6 +661,7 @@ export default function App() {
         prev.settings.adminPin === nextSettings.adminPin &&
         prev.settings.cameraWatermarkText === nextSettings.cameraWatermarkText &&
         prev.settings.cameraFrameStyle === nextSettings.cameraFrameStyle &&
+        prev.settings.festivalThemeOverride === nextSettings.festivalThemeOverride &&
         prev.settings.caregiverWeekendSchoolDay === nextSettings.caregiverWeekendSchoolDay &&
         prev.settings.caregiverRequirePin === nextSettings.caregiverRequirePin &&
         prev.settings.caregiverEarlyUnlockDateKey === nextSettings.caregiverEarlyUnlockDateKey &&
@@ -2634,30 +2663,37 @@ export default function App() {
         />
       ) : (
         /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = unified panel with mini bear + clock + next activity + actions) */
-        <div className="pastel-canvas min-h-full flex flex-col">
-            <div
-              className={`w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
-                !isBearExpanded
-                  ? 'py-2 @tablet:py-4'
-                  : 'py-4 @tablet:py-6'
-              }`}
-            >
-              {!isBearExpanded && (
-                /* Sitting Bear SVG — Forehead = Manager/Creator; Nose = Caregiver; Left Cheek = Mock Time; Tummy = Kids panel; Left Paw = Quick Q&A; Right Paw = Usage Guide (PDF/PNG) */
-                <BearMascotHero
-                  clock={clock}
-                  isExpanded={isBearExpanded}
-                  birthdayCelebrants={birthdayCelebrants}
-                  birthdayCakes={state.birthdayCakes}
-                  onTummyClick={() => setIsBearExpanded((prev) => !prev)}
-                  onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
-                  onOpenQuickQa={() => setQuickQaOpen(true)}
-                  onOpenUsageGuide={() => setUsageGuideOpen(true)}
-                  onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
-                  onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
-                  onSecretAdminTrigger={() => setAdminPinOpen(true)}
-                />
-              )}
+        <div
+          className="pastel-canvas min-h-full flex flex-col relative overflow-x-hidden"
+          style={themeCssVars}
+        >
+          <FestivalAmbientBackdrop festival={festivalInfo.theme} />
+
+          <div
+            className={`relative z-10 w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
+              !isBearExpanded
+                ? 'py-3 @tablet:py-6'
+                : 'py-4 @tablet:py-6'
+            }`}
+          >
+            {!isBearExpanded && (
+              /* Sitting Bear SVG — Forehead = Manager/Creator; Left Ear = Festival Theme; Nose = Caregiver; Left Cheek = Mock Time; Tummy = Kids panel; Left Paw = Quick Q&A; Right Paw = Usage Guide (PDF/PNG) */
+              <BearMascotHero
+                clock={clock}
+                isExpanded={isBearExpanded}
+                birthdayCelebrants={birthdayCelebrants}
+                birthdayCakes={state.birthdayCakes}
+                festivalOverride={state.settings.festivalThemeOverride}
+                onTummyClick={() => setIsBearExpanded((prev) => !prev)}
+                onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                onOpenFestivalPicker={() => setFestivalModalOpen(true)}
+                onOpenQuickQa={() => setQuickQaOpen(true)}
+                onOpenUsageGuide={() => setUsageGuideOpen(true)}
+                onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
+                onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
+                onSecretAdminTrigger={() => setAdminPinOpen(true)}
+              />
+            )}
 
             {/* Pop-out Action Panel revealed on 1st tummy tap with mini interactive bear in front of ปุ่มคำสั่ง */}
             <AnimatePresence initial={false}>
@@ -2672,6 +2708,7 @@ export default function App() {
                   <DynamicActionGrid
                     schedule={schedule}
                     clock={clock}
+                    activeFestival={festivalInfo.theme}
                     laundrySchedule={todayLaundry}
                     pendingKidExtrasCount={pendingKidExtrasCount}
                     bearHeaderSlot={
@@ -2680,9 +2717,11 @@ export default function App() {
                         isExpanded={isBearExpanded}
                         birthdayCelebrants={birthdayCelebrants}
                         birthdayCakes={state.birthdayCakes}
+                        festivalOverride={state.settings.festivalThemeOverride}
                         compact
                         onTummyClick={() => setIsBearExpanded((prev) => !prev)}
                         onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                        onOpenFestivalPicker={() => setFestivalModalOpen(true)}
                         onOpenQuickQa={() => setQuickQaOpen(true)}
                         onOpenUsageGuide={() => setUsageGuideOpen(true)}
                         onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -2707,6 +2746,7 @@ export default function App() {
                     onConfigureActionPermission={(action) => setPermissionConfigAction(action)}
                     onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
                     onOpenKidExtras={() => setKidExtrasOpen(true)}
+                    onOpenFestivalPicker={() => setFestivalModalOpen(true)}
                   />
                 </motion.div>
               )}
@@ -2861,6 +2901,26 @@ export default function App() {
             open={usageGuideOpen}
             onClose={() => setUsageGuideOpen(false)}
             onOpenQuickQa={() => setQuickQaOpen(true)}
+          />
+
+          {/* Festival Theme Pre-Selector Modal */}
+          <FestivalThemeModal
+            open={festivalModalOpen}
+            dateKey={clock.dateKey}
+            currentOverride={state.settings.festivalThemeOverride ?? 'auto'}
+            onSelectOverride={(next) => {
+              handleUpdateSettings((prev) => ({
+                ...prev,
+                festivalThemeOverride: next,
+              }));
+              const nextResolved = resolveActiveBearFestival(clock.dateKey, next);
+              setToastMessage(
+                next === 'auto'
+                  ? `ตั้งค่าธีมเทศกาลเป็นอัตโนมัติตามวันจริง (${nextResolved.theme.emoji} ${nextResolved.theme.name})`
+                  : `เปลี่ยนธีมหน้าแรกเป็น ${nextResolved.theme.emoji} ${nextResolved.theme.name} เรียบร้อยแล้ว`
+              );
+            }}
+            onClose={() => setFestivalModalOpen(false)}
           />
 
           {/* Secret Admin / Creator PIN Modal (Admin: 9292, Creator: 1629) */}

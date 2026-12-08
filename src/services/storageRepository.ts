@@ -61,6 +61,7 @@ class LocalStorageRoutineRepository implements RoutineRepository {
             ? parsed.settings.cameraWatermarkText.trim()
             : 'barnhem',
         cameraFrameStyle: parsed.settings?.cameraFrameStyle ?? 'bear_pink',
+        festivalThemeOverride: parsed.settings?.festivalThemeOverride ?? 'auto',
         lineNotifyEnabled:
           typeof parsed.settings?.lineNotifyEnabled === 'boolean'
             ? parsed.settings.lineNotifyEnabled

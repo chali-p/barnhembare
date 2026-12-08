@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { BirthdayCakeDesign } from '../types/routine';
-import { getBearFestivalForDate } from '../utils/bearFestivals';
+import { BirthdayCakeDesign, FestivalThemeOverride } from '../types/routine';
+import { resolveActiveBearFestival } from '../utils/bearFestivals';
 import { BirthdayCelebrant, createDefaultWhiteCake } from '../utils/birthdayUtils';
 import { EffectiveClock } from '../utils/scheduleEngine';
 import { BearHeadAndPropsCostume, BearNeckCostume } from './BearFestivalCostume';
@@ -12,12 +12,14 @@ export interface BearMascotSvgProps {
   isExpanded: boolean;
   birthdayCelebrants: BirthdayCelebrant[];
   birthdayCakes: Record<string, BirthdayCakeDesign>;
+  festivalOverride?: FestivalThemeOverride;
   compact?: boolean;
   onTummyClick: () => void;
   onOpenQuickQa: () => void;
   onOpenUsageGuide: () => void;
   onOpenBirthdayCake: (cakeKey: string) => void;
   onOpenCaregiverModal: () => void;
+  onOpenFestivalPicker: () => void;
   onSecretMockTimeTrigger: () => void;
   onSecretAdminTrigger: () => void;
 }
@@ -27,18 +29,20 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
   isExpanded,
   birthdayCelebrants,
   birthdayCakes,
+  festivalOverride,
   compact = false,
   onTummyClick,
   onOpenQuickQa,
   onOpenUsageGuide,
   onOpenBirthdayCake,
   onOpenCaregiverModal,
+  onOpenFestivalPicker,
   onSecretMockTimeTrigger,
   onSecretAdminTrigger,
 }) => {
   const showAnnouncement = isExpanded;
   const isActionsOpen = isExpanded;
-  const festival = getBearFestivalForDate(clock.dateKey);
+  const festival = resolveActiveBearFestival(clock.dateKey, festivalOverride).theme;
   const primaryBirthday = birthdayCelebrants[0] ?? null;
   const primaryCakeDesign = primaryBirthday
     ? birthdayCakes[primaryBirthday.cakeKey] ?? createDefaultWhiteCake()
@@ -59,15 +63,47 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
         primaryBirthday
           ? `วันเกิด ${primaryBirthday.member.nickname} อายุ ${primaryBirthday.age} ปี`
           : festival.name
-      }) นั่งอยู่ แตะที่ท้องเพื่อเปิด/ปิดปุ่มคำสั่ง แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
+      }) นั่งอยู่ แตะที่ท้องเพื่อเปิด/ปิดปุ่มคำสั่ง แตะหูซ้ายเพื่อเปลี่ยนธีมเทศกาล แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
     >
 
-                {/* Soft pastel pink cushion shadow underneath sitting bear */}
-                <ellipse cx="110" cy="196" rx="68" ry="12" fill="#FCE7F3" />
+                {/* Soft festival-tinted cushion shadow underneath sitting bear */}
+                <ellipse
+                  cx="110"
+                  cy="196"
+                  rx="68"
+                  ry="12"
+                  fill={festival.id === 'normal' ? '#FCE7F3' : festival.palette.cardBorderHex}
+                  opacity={festival.id === 'normal' ? 1 : 0.45}
+                />
 
-                {/* Left Ear */}
-                <circle cx="66" cy="48" r="22" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />
-                <circle cx="66" cy="48" r="11" fill="#FBCFE8" />
+                {/* INTERACTIVE LEFT EAR — Opens Festival Theme Pre-Selector */}
+                <g
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenFestivalPicker();
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenFestivalPicker();
+                    }
+                  }}
+                  aria-label={`เปลี่ยนธีมเทศกาลหน้าแรก (หูซ้ายของน้องหมี · ปัจจุบัน: ${festival.name})`}
+                  className="cursor-pointer group focus:outline-none"
+                >
+                  <title>หูซ้ายน้องหมี: เปลี่ยนธีมเทศกาลหน้าแรก (เลือกเปิดก่อนวันเทศกาลได้)</title>
+                  <circle cx="66" cy="48" r="22" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />
+                  <circle
+                    cx="66"
+                    cy="48"
+                    r="11"
+                    fill="#FBCFE8"
+                    className="transition-colors duration-150 group-hover:fill-[#F9A8D4]"
+                  />
+                  <circle cx="66" cy="48" r="24" fill="transparent" />
+                </g>
 
                 {/* Right Ear */}
                 <circle cx="154" cy="48" r="22" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />

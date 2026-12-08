@@ -27,6 +27,7 @@ import {
   CaregiverUrgentPeriod,
   CheckInLog,
   CustomAction,
+  FestivalThemeOverride,
   KidExtraCategory,
   KidExtraRecord,
   KidExtraStatus,
@@ -102,6 +103,22 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
     cameraFrameStyle: ['bear_pink', 'lemon_cream', 'sky_mint'].includes(settings.cameraFrameStyle)
       ? settings.cameraFrameStyle
       : 'bear_pink',
+    festivalThemeOverride: [
+      'auto',
+      'normal',
+      'new_year',
+      'childrens_day',
+      'chinese_new_year',
+      'valentine',
+      'songkran',
+      'mothers_day',
+      'halloween',
+      'loy_krathong',
+      'fathers_day',
+      'christmas',
+    ].includes(settings.festivalThemeOverride)
+      ? settings.festivalThemeOverride
+      : 'auto',
     caregiverWeekendSchoolDay: Boolean(settings.caregiverWeekendSchoolDay),
     caregiverRequirePin: Boolean(settings.caregiverRequirePin),
     caregiverEarlyUnlockDateKey: clip(settings.caregiverEarlyUnlockDateKey, 10),
@@ -1062,6 +1079,25 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
           d.cameraFrameStyle === 'sky_mint'
         ) {
           patch.cameraFrameStyle = d.cameraFrameStyle;
+        }
+        if (
+          typeof d.festivalThemeOverride === 'string' &&
+          [
+            'auto',
+            'normal',
+            'new_year',
+            'childrens_day',
+            'chinese_new_year',
+            'valentine',
+            'songkran',
+            'mothers_day',
+            'halloween',
+            'loy_krathong',
+            'fathers_day',
+            'christmas',
+          ].includes(d.festivalThemeOverride)
+        ) {
+          patch.festivalThemeOverride = d.festivalThemeOverride as FestivalThemeOverride;
         }
         if (typeof d.caregiverWeekendSchoolDay === 'boolean') {
           patch.caregiverWeekendSchoolDay = d.caregiverWeekendSchoolDay;

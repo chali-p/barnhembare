@@ -44,6 +44,7 @@ import {
   CustomAction,
   CustomActionScheduleType,
   FaqItem,
+  FestivalThemeOverride,
   Gender,
   HolidaySubMode,
   KidExtraRecord,
@@ -55,6 +56,11 @@ import {
   TeamId,
   VerificationMode,
 } from '../types/routine';
+import {
+  getFestivalThemeById,
+  getUpcomingFestivalsPreview,
+  resolveActiveBearFestival,
+} from '../utils/bearFestivals';
 import { formatTimeFromMs } from '../utils/caregiverSchedule';
 import { resizeImageFileToAvatarDataUrl } from '../services/internetTimeAndLine';
 import {
@@ -973,6 +979,175 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         {/* ================= TAB 1: SCHEDULE, MOCK TIME & PENALTIES ================= */}
         {activeTab === 'schedule' && (
           <div className="space-y-5 @tablet:space-y-6">
+            {/* Festival Theme & Background Selector Card */}
+            {(() => {
+              const currentOverride: FestivalThemeOverride =
+                settings.festivalThemeOverride ?? 'auto';
+              const resolvedFest = resolveActiveBearFestival(clock.dateKey, currentOverride);
+              const upcomingFestivals = getUpcomingFestivalsPreview(clock.dateKey);
+              const normalTheme = getFestivalThemeById('normal');
+
+              return (
+                <section
+                  className="bg-white border-2 rounded-3xl p-4 @tablet:p-6 space-y-4"
+                  style={{ borderColor: resolvedFest.theme.palette.cardBorderHex }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
+                        <Sparkles
+                          className="w-5 h-5 shrink-0"
+                          style={{ color: resolvedFest.theme.palette.primaryTextHex }}
+                        />
+                        <span>ธีมเทศกาลหน้าแรก &amp; สีพื้นหลัง (เลือกก่อนวันเทศกาลได้)</span>
+                      </h2>
+                      <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
+                        กำลังแสดง:{' '}
+                        <strong className="text-[#4A2511]">
+                          {resolvedFest.theme.emoji} {resolvedFest.theme.name}
+                        </strong>{' '}
+                        ·{' '}
+                        {resolvedFest.isManualOverride
+                          ? 'เลือกเปิดธีมล่วงหน้า (ซิงก์ทุกเครื่อง)'
+                          : 'โหมดอัตโนมัติตามวันจริง'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({ ...prev, festivalThemeOverride: 'auto' }))
+                      }
+                      className={`min-h-[40px] px-3.5 py-2 rounded-2xl text-xs font-display font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap ${
+                        currentOverride === 'auto'
+                          ? 'text-white border-transparent'
+                          : 'bg-[#FDF2F8] hover:bg-[#FCE7F3] text-[#4A2511] border-[#FBCFE8]'
+                      }`}
+                      style={
+                        currentOverride === 'auto'
+                          ? { backgroundColor: resolvedFest.theme.palette.primaryBgHex }
+                          : undefined
+                      }
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        อัตโนมัติ (วันนี้: {resolvedFest.autoTheme.emoji}{' '}
+                        {resolvedFest.autoTheme.shortName})
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 @tablet:grid-cols-3 @desktop:grid-cols-4 gap-2">
+                    {upcomingFestivals.map(({ theme, statusLabel }) => {
+                      const active =
+                        currentOverride === theme.id ||
+                        (currentOverride === 'auto' && resolvedFest.autoTheme.id === theme.id);
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings((prev) => ({
+                              ...prev,
+                              festivalThemeOverride: theme.id,
+                            }))
+                          }
+                          className={`p-2.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center gap-2.5 bg-white hover:shadow-xs ${
+                            active ? 'ring-2 ring-offset-1' : ''
+                          }`}
+                          style={{
+                            borderColor: active
+                              ? theme.palette.primaryBgHex
+                              : theme.palette.cardBorderHex,
+                            ['--tw-ring-color' as string]: active
+                              ? theme.palette.primaryBgHex
+                              : undefined,
+                          }}
+                        >
+                          <div
+                            className="w-10 h-10 rounded-xl border flex items-center justify-center text-lg shrink-0 relative overflow-hidden"
+                            style={{
+                              background: theme.palette.canvasGradient,
+                              borderColor: theme.palette.cardBorderHex,
+                            }}
+                          >
+                            <span>{theme.emoji}</span>
+                            <span
+                              className="absolute bottom-0 inset-x-0 h-1.5"
+                              style={{ backgroundColor: theme.palette.primaryBgHex }}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-display font-bold text-xs text-[#4A2511] truncate">
+                              {theme.shortName}
+                            </div>
+                            <div className="text-[11px] text-[#7C4D33] truncate">
+                              {statusLabel}
+                            </div>
+                          </div>
+                          {active && (
+                            <Check
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: theme.palette.primaryTextHex }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          festivalThemeOverride: 'normal',
+                        }))
+                      }
+                      className={`p-2.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center gap-2.5 bg-white hover:shadow-xs ${
+                        currentOverride === 'normal' ? 'ring-2 ring-offset-1' : ''
+                      }`}
+                      style={{
+                        borderColor:
+                          currentOverride === 'normal'
+                            ? normalTheme.palette.primaryBgHex
+                            : normalTheme.palette.cardBorderHex,
+                        ['--tw-ring-color' as string]:
+                          currentOverride === 'normal'
+                            ? normalTheme.palette.primaryBgHex
+                            : undefined,
+                      }}
+                    >
+                      <div
+                        className="w-10 h-10 rounded-xl border flex items-center justify-center text-lg shrink-0 relative overflow-hidden"
+                        style={{
+                          background: normalTheme.palette.canvasGradient,
+                          borderColor: normalTheme.palette.cardBorderHex,
+                        }}
+                      >
+                        <span>{normalTheme.emoji}</span>
+                        <span
+                          className="absolute bottom-0 inset-x-0 h-1.5"
+                          style={{ backgroundColor: normalTheme.palette.primaryBgHex }}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display font-bold text-xs text-[#4A2511] truncate">
+                          ชุดประจำวัน
+                        </div>
+                        <div className="text-[11px] text-[#7C4D33] truncate">ธีมสีบ้านปกติ</div>
+                      </div>
+                      {currentOverride === 'normal' && (
+                        <Check
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: normalTheme.palette.primaryTextHex }}
+                        />
+                      )}
+                    </button>
+                  </div>
+                </section>
+              );
+            })()}
+
             {/* Mock Time Simulator Card */}
             <section className="bg-white border-2 border-[#FCE7F3] rounded-3xl p-4 @tablet:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">

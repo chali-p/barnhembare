@@ -520,6 +520,7 @@ export function createInitialAppState(): AppStateData {
       adminPin: ADMIN_DEFAULT_PIN,
       cameraWatermarkText: 'barnhem',
       cameraFrameStyle: 'bear_pink',
+      festivalThemeOverride: 'auto',
       lineNotifyEnabled: true,
       lineNotifyOnPinCheckIn: false,
       lineCustomTargetId: '',

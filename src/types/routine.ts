@@ -136,6 +136,20 @@ export interface MockTimeConfig {
   minute: number;
 }
 
+export type FestivalThemeOverride =
+  | 'auto'
+  | 'normal'
+  | 'new_year'
+  | 'childrens_day'
+  | 'chinese_new_year'
+  | 'valentine'
+  | 'songkran'
+  | 'mothers_day'
+  | 'halloween'
+  | 'loy_krathong'
+  | 'fathers_day'
+  | 'christmas';
+
 export interface AppSettings {
   dayMode: DayMode;
   holidaySubMode: HolidaySubMode;
@@ -147,6 +161,7 @@ export interface AppSettings {
   adminPin: string; // Default "9292"
   cameraWatermarkText: string; // Centered watermark text on camera photos (default "barnhem")
   cameraFrameStyle: CameraFrameStyle; // Cute frame theme for camera check-in photos
+  festivalThemeOverride: FestivalThemeOverride; // 'auto' or pre-selected festival theme ahead of festival day
   lineNotifyEnabled: boolean; // Send camera check-in photos automatically to LINE Official Account
   lineNotifyOnPinCheckIn: boolean; // Also send text/flex alert to LINE OA when confirming via Name+PIN
   lineCustomTargetId: string; // Optional LINE Group/User ID override (non-secret routing ID)

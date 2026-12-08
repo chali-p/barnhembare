@@ -1,6 +1,6 @@
 import { TEAM_META } from '../data/initialData';
 import { AppStateData, FaqItem, Member, PhoneStatus, TeamId } from '../types/routine';
-import { getBearFestivalForDate } from './bearFestivals';
+import { resolveActiveBearFestival } from './bearFestivals';
 import {
   BirthdayCelebrant,
   calculateAgeOnDate,
@@ -557,7 +557,10 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
       'ปิดเทอม',
     ])
   ) {
-    const festival = getBearFestivalForDate(clock.dateKey);
+    const festival = resolveActiveBearFestival(
+      clock.dateKey,
+      state.settings.festivalThemeOverride
+    ).theme;
     const festPart =
       festival.id !== 'normal'
         ? ` วันนี้น้องหมีแต่งตัวชุด${festival.name}ด้วยนะ (${festival.emoji} ${festival.greeting})`

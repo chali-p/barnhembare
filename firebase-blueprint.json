@@ -42,6 +42,24 @@
           "enum": ["bear_pink", "lemon_cream", "sky_mint"],
           "maxLength": 24
         },
+        "festivalThemeOverride": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "normal",
+            "new_year",
+            "childrens_day",
+            "chinese_new_year",
+            "valentine",
+            "songkran",
+            "mothers_day",
+            "halloween",
+            "loy_krathong",
+            "fathers_day",
+            "christmas"
+          ],
+          "maxLength": 24
+        },
         "caregiverWeekendSchoolDay": {
           "type": "boolean"
         },

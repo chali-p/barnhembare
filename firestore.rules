@@ -89,6 +89,7 @@ service cloud.firestore {
           'adminPin',
           'cameraWatermarkText',
           'cameraFrameStyle',
+          'festivalThemeOverride',
           'caregiverWeekendSchoolDay',
           'caregiverRequirePin',
           'caregiverEarlyUnlockDateKey',
@@ -111,6 +112,20 @@ service cloud.firestore {
         && isValidPin(data.adminPin)
         && data.cameraWatermarkText is string && data.cameraWatermarkText.size() >= 1 && data.cameraWatermarkText.size() <= 40
         && data.cameraFrameStyle in ['bear_pink', 'lemon_cream', 'sky_mint']
+        && (!('festivalThemeOverride' in data) || data.festivalThemeOverride in [
+          'auto',
+          'normal',
+          'new_year',
+          'childrens_day',
+          'chinese_new_year',
+          'valentine',
+          'songkran',
+          'mothers_day',
+          'halloween',
+          'loy_krathong',
+          'fathers_day',
+          'christmas'
+        ])
         && data.caregiverWeekendSchoolDay is bool
         && data.caregiverRequirePin is bool
         && isOptionalString(data, 'caregiverEarlyUnlockDateKey', 10)
@@ -694,6 +709,7 @@ service cloud.firestore {
             'adminPin',
             'cameraWatermarkText',
             'cameraFrameStyle',
+            'festivalThemeOverride',
             'caregiverWeekendSchoolDay',
             'caregiverRequirePin',
             'caregiverEarlyUnlockDateKey',

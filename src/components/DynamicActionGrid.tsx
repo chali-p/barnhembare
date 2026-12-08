@@ -28,6 +28,7 @@ import {
   Member,
   TeamId,
 } from '../types/routine';
+import { BearFestivalTheme } from '../utils/bearFestivals';
 import { LaundryScheduleInfo } from '../utils/laundrySchedule';
 import {
   ActiveScheduleContext,
@@ -44,6 +45,7 @@ const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
 interface DynamicActionGridProps {
   schedule: ActiveScheduleContext;
   clock: EffectiveClock;
+  activeFestival: BearFestivalTheme;
   laundrySchedule: LaundryScheduleInfo;
   pendingKidExtrasCount?: number;
   bearHeaderSlot?: React.ReactNode;
@@ -65,11 +67,13 @@ interface DynamicActionGridProps {
   onConfigureActionPermission: (action: ActionDefinition) => void;
   onOpenLaundrySchedule: () => void;
   onOpenKidExtras: () => void;
+  onOpenFestivalPicker?: () => void;
 }
 
 export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   schedule,
   clock,
+  activeFestival,
   laundrySchedule,
   pendingKidExtrasCount = 0,
   bearHeaderSlot,
@@ -87,7 +91,9 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   onConfigureActionPermission,
   onOpenLaundrySchedule,
   onOpenKidExtras,
+  onOpenFestivalPicker,
 }) => {
+  const palette = activeFestival.palette;
   const [rosterFilter, setRosterFilter] = useState<string>('all');
   const penaltyMembers = members.filter((m) => m.noFreeDayPenalty);
   const selectedMemberId = rosterFilter.startsWith('member:')
@@ -178,9 +184,15 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   };
 
   return (
-    <section className="bg-white/95 border-2 border-[#B7E4CE] rounded-3xl p-4 @tablet:p-6 shadow-[0_12px_32px_rgba(20,83,61,0.08)] space-y-4">
-      {/* Section Header: Mini Interactive Bear + ปุ่มคำสั่ง · Date · Seconds Clock · Next Single Activity (Left) + เพิ่มเติมอื่นๆ (Right) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E2EFE8]">
+    <section
+      className="bg-white/95 border-2 rounded-3xl p-4 @tablet:p-6 shadow-[0_12px_32px_rgba(20,83,61,0.08)] space-y-4 transition-colors duration-300"
+      style={{ borderColor: palette.cardBorderHex }}
+    >
+      {/* Section Header: Mini Interactive Bear + ปุ่มคำสั่ง · Date · Seconds Clock · Next Single Activity (Left) + Festival + เพิ่มเติมอื่นๆ (Right) */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b"
+        style={{ borderColor: palette.dividerHex }}
+      >
         <div className="min-w-0 flex-1 flex items-center gap-3 @tablet:gap-3.5">
           {bearHeaderSlot && (
             <div className="w-14 h-16 @tablet:w-16 @tablet:h-[72px] shrink-0 select-none flex items-center justify-center">
@@ -190,23 +202,32 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
           <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[#1D2D26]">
             <h2 className="font-display font-bold text-base @tablet:text-xl text-[#1D2D26] inline-flex items-center gap-1.5">
-              <Clock className="w-4 h-4 @tablet:w-5 @tablet:h-5 text-[#14533D] shrink-0 self-center" />
+              <Clock
+                className="w-4 h-4 @tablet:w-5 @tablet:h-5 shrink-0 self-center"
+                style={{ color: palette.primaryTextHex }}
+              />
               <span>
                 ปุ่มคำสั่ง · {clock.dayName} {clock.thaiDateDisplay}
               </span>
             </h2>
-            <span className="text-[#86EFAC]" aria-hidden="true">
+            <span style={{ color: palette.cardBorderHex }} aria-hidden="true">
               ·
             </span>
-            <span className="font-mono font-bold text-base @tablet:text-xl tabular-nums text-[#14533D]">
+            <span
+              className="font-mono font-bold text-base @tablet:text-xl tabular-nums"
+              style={{ color: palette.primaryTextHex }}
+            >
               {clock.timeWithSeconds} น.
             </span>
             {schedule.nextActivityAnnouncement && (
               <>
-                <span className="text-[#F5D0E0]" aria-hidden="true">
+                <span style={{ color: palette.softBorderHex }} aria-hidden="true">
                   ·
                 </span>
-                <span className="font-display font-semibold text-xs @tablet:text-sm text-[#BE185D]">
+                <span
+                  className="font-display font-semibold text-xs @tablet:text-sm"
+                  style={{ color: palette.accentTextHex }}
+                >
                   {schedule.nextActivityAnnouncement}
                 </span>
               </>
@@ -215,10 +236,30 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 ml-auto">
+          {onOpenFestivalPicker && (
+            <button
+              type="button"
+              onClick={onOpenFestivalPicker}
+              className="justify-center min-h-[42px] px-3 py-2 rounded-2xl border text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap bg-white hover:opacity-90"
+              style={{
+                borderColor: palette.cardBorderHex,
+                color: palette.primaryTextHex,
+                backgroundColor: palette.softBgHex,
+              }}
+              title="เปลี่ยนธีมเทศกาลหน้าแรก (เลือกก่อนวันเทศกาลได้)"
+            >
+              <span className="text-base leading-none" aria-hidden="true">
+                {activeFestival.emoji}
+              </span>
+              <span className="hidden @tablet:inline">{activeFestival.shortName}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenKidExtras}
-            className="justify-center min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#14533D] hover:bg-[#0F3F2E] text-white text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap shadow-xs"
+            className="justify-center min-h-[42px] px-3.5 py-2 rounded-2xl text-white text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-1.5 transition-opacity hover:opacity-95 cursor-pointer shrink-0 whitespace-nowrap shadow-xs"
+            style={{ backgroundColor: palette.primaryBgHex }}
             title="เพิ่มเติมอื่นๆ สำหรับเด็ก (แจ้งเจ็บป่วย, ของหาย, เบิกซื้อของ, ใบเสร็จ, ไซส์เสื้อผ้า, น้ำหนักส่วนสูง)"
           >
             <LayoutGrid className="w-4 h-4 shrink-0" />
@@ -320,8 +361,18 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
         {/* Single Combined Member & Team/Status Selector on the Right */}
         {!schedule.isSaturdayFreeDay && schedule.activeActions.length > 0 && (
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="relative flex items-center bg-[#FDF2F8] border border-[#F5D0E0] rounded-2xl px-2.5 py-1 flex-1 @tablet:flex-initial">
-              <Users className="w-4 h-4 text-[#14533D] shrink-0 mr-1.5" aria-hidden="true" />
+            <div
+              className="relative flex items-center border rounded-2xl px-2.5 py-1 flex-1 @tablet:flex-initial"
+              style={{
+                backgroundColor: palette.softBgHex,
+                borderColor: palette.softBorderHex,
+              }}
+            >
+              <Users
+                className="w-4 h-4 shrink-0 mr-1.5"
+                style={{ color: palette.primaryTextHex }}
+                aria-hidden="true"
+              />
               <select
                 id="action-grid-member-select"
                 aria-label="เลือกรายชื่อหรือกรองทีม"
@@ -442,25 +493,30 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             return (
               <div
                 key={action.id}
-                className={`w-full rounded-3xl overflow-hidden border-2 flex flex-col bg-white ${
-                  isPrimaryForest
-                    ? 'border-[#B7E4CE] shadow-[0_8px_24px_rgba(20,83,61,0.1)]'
-                    : 'border-[#F5D0E0] shadow-[0_6px_18px_rgba(244,114,182,0.08)]'
-                }`}
+                className="w-full rounded-3xl overflow-hidden border-2 flex flex-col bg-white shadow-[0_8px_24px_rgba(20,83,61,0.08)]"
+                style={{
+                  borderColor: isPrimaryForest ? palette.cardBorderHex : palette.softBorderHex,
+                }}
               >
                 {/* Action Header Banner */}
                 <div
                   className={`group flex items-stretch ${
-                    isPrimaryForest
-                      ? 'bg-[#14533D] text-white'
-                      : 'bg-[#FDF2F8] border-b border-[#F5D0E0] text-[#1D2D26]'
+                    isPrimaryForest ? 'text-white' : 'border-b text-[#1D2D26]'
                   }`}
+                  style={
+                    isPrimaryForest
+                      ? { backgroundColor: palette.primaryBgHex }
+                      : {
+                          backgroundColor: palette.softBgHex,
+                          borderColor: palette.softBorderHex,
+                        }
+                  }
                 >
                   <button
                     type="button"
                     onClick={() => onSelectAction(action)}
-                    className={`flex-1 min-w-0 p-4 @tablet:px-5 @tablet:py-4 pr-2 text-left cursor-pointer active:scale-[0.995] transition-colors flex items-center justify-between gap-3 ${
-                      isPrimaryForest ? 'hover:bg-[#0F3F2E]' : 'hover:bg-[#FCE7F3]/80'
+                    className={`flex-1 min-w-0 p-4 @tablet:px-5 @tablet:py-4 pr-2 text-left cursor-pointer active:scale-[0.995] transition-opacity flex items-center justify-between gap-3 ${
+                      isPrimaryForest ? 'hover:opacity-95' : 'hover:opacity-90'
                     }`}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
