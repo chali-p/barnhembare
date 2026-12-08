@@ -3,10 +3,9 @@ import { CheckCircle2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActionCheckInModal, CheckInSubmissionMeta } from './components/ActionCheckInModal';
 import { ActionPermissionModal } from './components/ActionPermissionModal';
-import { AddCustomActionModal } from './components/AddCustomActionModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminAccountRole, AdminPinModal } from './components/AdminPinModal';
-import { BearMascotHero } from './components/BearMascotHero';
+import { BearMascotHero, BearMascotSvg } from './components/BearMascotHero';
 import { BearUsageGuideModal } from './components/BearUsageGuideModal';
 import { BirthdayCakeFollower } from './components/BirthdayCakeFollower';
 import { BirthdayCakeModal } from './components/BirthdayCakeModal';
@@ -165,7 +164,6 @@ export default function App() {
     method: 'pin' | 'camera';
   } | null>(null);
   const [permissionConfigAction, setPermissionConfigAction] = useState<ActionDefinition | null>(null);
-  const [addCustomActionOpen, setAddCustomActionOpen] = useState(false);
   const [caregiverModalOpen, setCaregiverModalOpen] = useState(false);
   const [birthdayModalCakeKey, setBirthdayModalCakeKey] = useState<string | null>(null);
   const [quickQaOpen, setQuickQaOpen] = useState(false);
@@ -2635,36 +2633,33 @@ export default function App() {
           onOpenOffHours={() => setOffHoursOpen(true)}
         />
       ) : (
-        /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = announcement + action buttons) */
+        /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = unified panel with mini bear + clock + next activity + actions) */
         <div className="pastel-canvas min-h-full flex flex-col">
             <div
               className={`w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
                 !isBearExpanded
                   ? 'py-2 @tablet:py-4'
-                  : 'py-6 @tablet:py-10 space-y-5 @tablet:space-y-7'
+                  : 'py-4 @tablet:py-6'
               }`}
             >
-              {/* Sitting Bear SVG — Forehead = Manager/Creator; Nose = Caregiver; Left Cheek = Mock Time; Tummy = Kids panel; Left Paw = Quick Q&A; Right Paw = Usage Guide (PDF/PNG) */}
-              <BearMascotHero
-                clock={clock}
-                schedule={schedule}
-                laundrySchedule={todayLaundry}
-                isExpanded={isBearExpanded}
-                birthdayCelebrants={birthdayCelebrants}
-                birthdayCakes={state.birthdayCakes}
-                pendingKidExtrasCount={pendingKidExtrasCount}
-                onTummyClick={() => setIsBearExpanded((prev) => !prev)}
-                onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
-                onOpenQuickQa={() => setQuickQaOpen(true)}
-                onOpenUsageGuide={() => setUsageGuideOpen(true)}
-                onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
-                onOpenKidExtras={() => setKidExtrasOpen(true)}
-                onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
-                onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
-                onSecretAdminTrigger={() => setAdminPinOpen(true)}
-              />
+              {!isBearExpanded && (
+                /* Sitting Bear SVG — Forehead = Manager/Creator; Nose = Caregiver; Left Cheek = Mock Time; Tummy = Kids panel; Left Paw = Quick Q&A; Right Paw = Usage Guide (PDF/PNG) */
+                <BearMascotHero
+                  clock={clock}
+                  isExpanded={isBearExpanded}
+                  birthdayCelebrants={birthdayCelebrants}
+                  birthdayCakes={state.birthdayCakes}
+                  onTummyClick={() => setIsBearExpanded((prev) => !prev)}
+                  onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                  onOpenQuickQa={() => setQuickQaOpen(true)}
+                  onOpenUsageGuide={() => setUsageGuideOpen(true)}
+                  onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
+                  onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
+                  onSecretAdminTrigger={() => setAdminPinOpen(true)}
+                />
+              )}
 
-            {/* Pop-out Action Panel revealed underneath immediately on 1st tummy tap */}
+            {/* Pop-out Action Panel revealed on 1st tummy tap with mini interactive bear in front of ปุ่มคำสั่ง */}
             <AnimatePresence initial={false}>
               {isBearExpanded && (
                 <motion.div
@@ -2677,6 +2672,24 @@ export default function App() {
                   <DynamicActionGrid
                     schedule={schedule}
                     clock={clock}
+                    laundrySchedule={todayLaundry}
+                    pendingKidExtrasCount={pendingKidExtrasCount}
+                    bearHeaderSlot={
+                      <BearMascotSvg
+                        clock={clock}
+                        isExpanded={isBearExpanded}
+                        birthdayCelebrants={birthdayCelebrants}
+                        birthdayCakes={state.birthdayCakes}
+                        compact
+                        onTummyClick={() => setIsBearExpanded((prev) => !prev)}
+                        onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                        onOpenQuickQa={() => setQuickQaOpen(true)}
+                        onOpenUsageGuide={() => setUsageGuideOpen(true)}
+                        onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
+                        onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
+                        onSecretAdminTrigger={() => setAdminPinOpen(true)}
+                      />
+                    }
                     members={state.members}
                     logs={state.logs}
                     permissions={state.permissions}
@@ -2692,8 +2705,8 @@ export default function App() {
                     }}
                     onSelectMemberForAction={handleSelectMemberForAction}
                     onConfigureActionPermission={(action) => setPermissionConfigAction(action)}
-                    onOpenAddAction={() => setAddCustomActionOpen(true)}
-                    onClosePanel={() => setIsBearExpanded(false)}
+                    onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
+                    onOpenKidExtras={() => setKidExtrasOpen(true)}
                   />
                 </motion.div>
               )}
@@ -2780,16 +2793,6 @@ export default function App() {
             onUpdatePermission={handleUpdatePermission}
             onUpdateCustomAction={handleUpdateCustomAction}
             onDeleteCustomAction={handleDeleteCustomAction}
-          />
-
-          {/* Add Custom Action Modal (Any Caregiver PIN or Admin PIN) */}
-          <AddCustomActionModal
-            open={addCustomActionOpen}
-            members={state.members}
-            caregivers={state.caregivers}
-            adminPin={state.settings.adminPin}
-            onClose={() => setAddCustomActionOpen(false)}
-            onCreateAction={handleAddCustomAction}
           />
 
           {/* Kid Self-Service Change PIN Modal */}

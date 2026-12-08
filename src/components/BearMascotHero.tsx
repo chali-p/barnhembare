@@ -1,52 +1,40 @@
 import React from 'react';
-import { Clock, LayoutGrid, ShieldAlert, Shirt } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { BirthdayCakeDesign } from '../types/routine';
 import { getBearFestivalForDate } from '../utils/bearFestivals';
 import { BirthdayCelebrant, createDefaultWhiteCake } from '../utils/birthdayUtils';
-import { LaundryScheduleInfo } from '../utils/laundrySchedule';
-import { ActiveScheduleContext, EffectiveClock } from '../utils/scheduleEngine';
+import { EffectiveClock } from '../utils/scheduleEngine';
 import { BearHeadAndPropsCostume, BearNeckCostume } from './BearFestivalCostume';
 import { BirthdayCakeGraphics } from './BirthdayCakeSvg';
 
-interface BearMascotHeroProps {
+export interface BearMascotSvgProps {
   clock: EffectiveClock;
-  schedule: ActiveScheduleContext;
-  laundrySchedule: LaundryScheduleInfo;
   isExpanded: boolean;
   birthdayCelebrants: BirthdayCelebrant[];
   birthdayCakes: Record<string, BirthdayCakeDesign>;
-  pendingKidExtrasCount?: number;
+  compact?: boolean;
   onTummyClick: () => void;
   onOpenQuickQa: () => void;
   onOpenUsageGuide: () => void;
-  onOpenLaundrySchedule: () => void;
-  onOpenKidExtras: () => void;
   onOpenBirthdayCake: (cakeKey: string) => void;
   onOpenCaregiverModal: () => void;
   onSecretMockTimeTrigger: () => void;
   onSecretAdminTrigger: () => void;
-  deviceSwitcherSlot?: React.ReactNode;
 }
 
-export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
+export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
   clock,
-  schedule,
-  laundrySchedule,
   isExpanded,
   birthdayCelebrants,
   birthdayCakes,
-  pendingKidExtrasCount = 0,
+  compact = false,
   onTummyClick,
   onOpenQuickQa,
   onOpenUsageGuide,
-  onOpenLaundrySchedule,
-  onOpenKidExtras,
   onOpenBirthdayCake,
   onOpenCaregiverModal,
   onSecretMockTimeTrigger,
   onSecretAdminTrigger,
-  deviceSwitcherSlot,
 }) => {
   const showAnnouncement = isExpanded;
   const isActionsOpen = isExpanded;
@@ -59,52 +47,20 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
   const hasHeadpiece = Boolean(primaryBirthday) || festival.id !== 'normal';
 
   return (
-    <section className={`w-full flex ${showAnnouncement ? 'justify-stretch' : 'justify-center'}`}>
-      <motion.div
-        layout
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        className={
-          showAnnouncement
-            ? 'w-full bg-white/95 border-2 border-[#FCE7F3] rounded-3xl p-4 @tablet:p-6 @desktop:p-7 shadow-[0_8px_30px_rgba(244,114,182,0.08)]'
-            : 'w-full flex flex-col items-center justify-center'
-        }
-      >
-        <div
-          className={
-            showAnnouncement
-              ? 'flex flex-col @tablet:flex-row items-center @tablet:items-stretch gap-4 @tablet:gap-6 @desktop:gap-7'
-              : 'w-full flex flex-col items-center justify-center'
-          }
-        >
-          {/* Sitting Cartoon Bear SVG (1 Bear) — Tummy = Announcement + Kid Actions, Forehead = Manager/Creator, Nose = Caregiver, Left Cheek = Mock Time, Left Paw = Quick Q&A, Right Paw = Usage Guide (PDF/PNG) */}
-          <motion.div
-            layout
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="relative shrink-0 flex flex-col items-center justify-center"
-          >
-            {deviceSwitcherSlot && (
-              <div className={`z-20 ${showAnnouncement ? 'mb-1' : 'mb-2'}`}>
-                {deviceSwitcherSlot}
-              </div>
-            )}
-
-            <div
-              className={`relative flex items-center justify-center select-none transition-all duration-200 ${
-                showAnnouncement
-                  ? 'w-40 h-44 @tablet:w-48 @tablet:h-52 @desktop:w-56 @desktop:h-60'
-                  : 'w-[340px] h-[390px] @tablet:w-[440px] @tablet:h-[500px] @desktop:w-[500px] @desktop:h-[580px] max-w-[92vw] max-h-[82dvh]'
-              }`}
-            >
-              <svg
-                viewBox={hasHeadpiece ? '8 -36 204 252' : '34 20 152 192'}
-                className="w-full h-full drop-shadow-[0_14px_28px_rgba(124,77,51,0.18)]"
-                role="img"
-                aria-label={`น้องหมีประจำบ้าน (${
-                  primaryBirthday
-                    ? `วันเกิด ${primaryBirthday.member.nickname} อายุ ${primaryBirthday.age} ปี`
-                    : festival.name
-                }) นั่งอยู่ แตะที่ท้องเพื่อเปิดประกาศและปุ่มคำสั่ง แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
-              >
+    <svg
+      viewBox={hasHeadpiece ? '8 -36 204 252' : '34 20 152 192'}
+      className={`w-full h-full ${
+        compact
+          ? 'drop-shadow-[0_4px_10px_rgba(124,77,51,0.16)]'
+          : 'drop-shadow-[0_14px_28px_rgba(124,77,51,0.18)]'
+      }`}
+      role="img"
+      aria-label={`น้องหมีประจำบ้าน (${
+        primaryBirthday
+          ? `วันเกิด ${primaryBirthday.member.nickname} อายุ ${primaryBirthday.age} ปี`
+          : festival.name
+      }) นั่งอยู่ แตะที่ท้องเพื่อเปิด/ปิดปุ่มคำสั่ง แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
+    >
 
                 {/* Soft pastel pink cushion shadow underneath sitting bear */}
                 <ellipse cx="110" cy="196" rx="68" ry="12" fill="#FCE7F3" />
@@ -419,105 +375,33 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                   /* Automatic Festival Hats & Side Props (pointer-events-none) */
                   <BearHeadAndPropsCostume festival={festival.id} />
                 )}
-              </svg>
+    </svg>
+  );
+};
+
+interface BearMascotHeroProps extends Omit<BearMascotSvgProps, 'compact'> {
+  deviceSwitcherSlot?: React.ReactNode;
+}
+
+export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
+  deviceSwitcherSlot,
+  ...svgProps
+}) => {
+  return (
+    <section className="w-full flex justify-center">
+      <motion.div
+        layout
+        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full flex flex-col items-center justify-center"
+      >
+        <div className="w-full flex flex-col items-center justify-center">
+          <div className="relative shrink-0 flex flex-col items-center justify-center">
+            {deviceSwitcherSlot && <div className="z-20 mb-2">{deviceSwitcherSlot}</div>}
+
+            <div className="relative flex items-center justify-center select-none transition-all duration-200 w-[340px] h-[390px] @tablet:w-[440px] @tablet:h-[500px] @desktop:w-[500px] @desktop:h-[580px] max-w-[92vw] max-h-[82dvh]">
+              <BearMascotSvg {...svgProps} />
             </div>
-          </motion.div>
-
-          {/* Right: Live Clock + Announcement Speech Bubble — Revealed on 1st Tummy Tap */}
-          <AnimatePresence initial={false}>
-            {showAnnouncement && (
-              <motion.div
-                key="bear-announcement"
-                initial={{ opacity: 0, x: -12, scale: 0.98 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -8, scale: 0.98 }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="flex-1 flex flex-col justify-center gap-4 w-full"
-              >
-                {/* Top Meta Line (Live Clock with Ticking Seconds + Today's Laundry Schedule) */}
-                <div className="flex flex-col @tablet:flex-row @tablet:items-center @tablet:justify-between gap-2.5 pb-3 border-b border-[#FCE7F3]">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[#4A2511]">
-                    <Clock className="w-4 h-4 text-[#DB2777] shrink-0" />
-                    <span className="font-display font-semibold text-sm @tablet:text-base @desktop:text-lg">
-                      {clock.dayName} {clock.thaiDateDisplay}
-                    </span>
-                    <span className="text-[#F472B6]" aria-hidden="true">·</span>
-                    <span className="font-mono font-semibold text-base @tablet:text-lg @desktop:text-xl tabular-nums text-[#DB2777]">
-                      {clock.timeWithSeconds} น.
-                    </span>
-                  </div>
-
-                  {/* Right Action Cluster: Laundry Schedule (left) + Kid Extras Menu (rightmost) */}
-                  <div className="flex items-center gap-2 w-full @tablet:w-auto justify-end shrink-0">
-                    <button
-                      type="button"
-                      onClick={onOpenLaundrySchedule}
-                      className={`flex-1 @tablet:flex-none justify-center min-h-[42px] @tablet:min-h-[38px] px-3 @tablet:px-3.5 py-1.5 rounded-2xl border text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-1.5 @tablet:gap-2 transition-colors cursor-pointer shrink-0 ${
-                        laundrySchedule.type === 'male'
-                          ? 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#BFDBFE] text-[#1E40AF]'
-                          : laundrySchedule.type === 'female'
-                          ? 'bg-[#FDF2F8] hover:bg-[#FCE7F3] border-[#FBCFE8] text-[#9D174D]'
-                          : 'bg-[#FEF9C3] hover:bg-[#FEF08A] border-[#FDE047] text-[#854D0E]'
-                      }`}
-                      title="แตะเพื่อดูรายชื่อและตารางซักผ้าประจำบ้าน"
-                    >
-                      <Shirt className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{laundrySchedule.badgeText}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={onOpenKidExtras}
-                      className="justify-center min-h-[42px] @tablet:min-h-[38px] px-3.5 py-1.5 rounded-2xl border bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FDA4AF] text-[#BE123C] text-xs @tablet:text-sm font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                      title="เพิ่มเติมอื่นๆ สำหรับเด็ก (แจ้งเจ็บป่วย, ของหาย, เบิกซื้อของ, ใบเสร็จ, ไซส์เสื้อผ้า, น้ำหนักส่วนสูง)"
-                    >
-                      <LayoutGrid className="w-4 h-4 shrink-0" />
-                      <span className="whitespace-nowrap">เพิ่มเติมอื่นๆ</span>
-                      {pendingKidExtrasCount > 0 && (
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#DB2777] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
-                          {pendingKidExtrasCount}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Speech Bubble Body */}
-                <div className="relative bg-[#FDF2F8] border border-[#FBCFE8] rounded-2xl p-3.5 @tablet:p-5">
-                  {/* Speech bubble pointer on Tablet & Desktop */}
-                  <div
-                    aria-hidden="true"
-                    className="hidden @tablet:block absolute -left-2.5 top-7 w-4 h-4 bg-[#FDF2F8] border-l border-b border-[#FBCFE8] rotate-45"
-                  />
-                  {primaryBirthday && (
-                    <p className="text-sm @tablet:text-base font-display font-bold text-[#DB2777] mb-1.5">
-                      🎂 สุขสันต์วันเกิด{' '}
-                      {birthdayCelebrants
-                        .map((c) => `${c.member.nickname} (${c.age} ปี)`)
-                        .join(' และ ')}{' '}
-                      แตะที่เค้กบนหัวน้องหมีเพื่อตกแต่งเค้กของตัวเองได้เลย!
-                    </p>
-                  )}
-                  {!primaryBirthday && festival.id !== 'normal' && festival.greeting && (
-                    <p className="text-sm @tablet:text-base font-display font-bold text-[#DB2777] mb-1.5">
-                      {festival.emoji} {festival.greeting}
-                    </p>
-                  )}
-                  <p className="text-sm @tablet:text-base font-medium text-[#4A2511] leading-relaxed">
-                    {schedule.ruleBanner}
-                  </p>
-
-                  {/* Permanent Mandatory Rule Highlight */}
-                  <div className="mt-3 pt-3 border-t border-[#FBCFE8]/80 flex items-start gap-2">
-                    <ShieldAlert className="w-5 h-5 text-[#BE123C] shrink-0 mt-0.5" />
-                    <p className="text-xs @tablet:text-[15px] font-semibold text-[#9F1239] leading-snug">
-                      ❌ ห้ามนำมือถือเข้าห้องนอนเด็ดขาด! ไปเข้าห้องน้ำ/ตากผ้า ให้วางมือถือไว้ที่จุดทำการบ้านเท่านั้น
-                    </p>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          </div>
         </div>
       </motion.div>
     </section>

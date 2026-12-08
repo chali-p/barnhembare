@@ -189,6 +189,7 @@ export function resolveActionDefinition(
 export interface ActiveScheduleContext {
   title: string;
   ruleBanner: string;
+  nextActivityAnnouncement: string;
   isSaturdayFreeDay: boolean;
   activeActions: ActionDefinition[];
   alwaysAvailableActions: ActionDefinition[];
@@ -213,6 +214,7 @@ function buildHolidaySchedule(
       title: `${titlePrefix} · มีพี่เลี้ยงอยู่`,
       ruleBanner:
         'วันหยุดนักขัตฤกษ์/วันหยุดยาว (มีพี่เลี้ยงอยู่) · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+      nextActivityAnnouncement: '',
       isSaturdayFreeDay: false,
       activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
       alwaysAvailableActions,
@@ -232,6 +234,7 @@ function buildHolidaySchedule(
       title: `${titlePrefix} · ไม่มีพี่เลี้ยง`,
       ruleBanner:
         'วันหยุด (ไม่มีพี่เลี้ยง) · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+      nextActivityAnnouncement: '',
       isSaturdayFreeDay: false,
       activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
       alwaysAvailableActions,
@@ -251,6 +254,7 @@ function buildHolidaySchedule(
     title: `${titlePrefix} (คืนสุดท้ายก่อนเปิดเรียน)`,
     ruleBanner:
       'พรุ่งนี้เปิดเรียน! เตรียมรีดผ้า อาบน้ำ ตรวจชุด 18:15–20:20 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+    nextActivityAnnouncement: '',
     isSaturdayFreeDay: false,
     activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
     alwaysAvailableActions,
@@ -279,6 +283,7 @@ function buildSaturdayFreeDaySchedule(
     ruleBanner: hasPenaltyMembers
       ? 'วันนี้วันเสาร์ Free Day พักผ่อนตามอัธยาศัย ยกเว้นสมาชิกที่ติดสถานะ "งด Free Day" ต้องปฏิบัติตามกติกาคืนมือถือตามเวลา'
       : 'วันเสาร์ Free Day ปิดระบบเช็คอินประจำวัน พักผ่อนตามอัธยาศัยได้เลยนะเด็กๆ',
+    nextActivityAnnouncement: '',
     isSaturdayFreeDay: true,
     activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
     alwaysAvailableActions,
@@ -307,6 +312,7 @@ function buildSundaySchedule(
     title: 'วันอาทิตย์ (เตรียมตัวก่อนเปิดเรียน)',
     ruleBanner:
       'วันอาทิตย์ตื่นนอน 08:00–08:20 น. · เย็นรีดผ้า อาบน้ำ ตรวจชุด 18:15–20:20 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+    nextActivityAnnouncement: '',
     isSaturdayFreeDay: false,
     activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
     alwaysAvailableActions,
@@ -371,6 +377,7 @@ function buildSchoolWeekdaySchedule(
     ruleBanner: isNoUniformEvening
       ? 'พรุ่งนี้วันหยุด! ตอนเย็นกลับบ้านเก็บมือถือ 15:00–18:30 น. · งดตรวจชุด รับมือถือได้ 18:15–20:00 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.'
       : 'ตอนเย็นกลับบ้านเก็บมือถือ 15:00–18:30 น. · ตรวจชุด + ขอรับมือถือ 18:30–21:00 น. · ดูการ์ตูน 19:45–20:00 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+    nextActivityAnnouncement: '',
     isSaturdayFreeDay: false,
     activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
     alwaysAvailableActions,
@@ -434,6 +441,92 @@ function getActiveCustomActions(
     .map(customActionToDefinition);
 }
 
+function getScheduledCustomActionsForToday(
+  clock: EffectiveClock,
+  settings: AppSettings,
+  customActions: CustomAction[]
+): CustomAction[] {
+  const isSchoolDayToday =
+    settings.dayMode === 'holiday'
+      ? false
+      : settings.dayMode === 'auto'
+      ? clock.calendarInfo.category === 'weekday_school' ||
+        clock.calendarInfo.category === 'friday_school'
+      : clock.dayOfWeek >= 1 && clock.dayOfWeek <= 5;
+
+  return customActions.filter((ca) => {
+    if (ca.scheduleType === 'always') return false;
+    if (ca.scheduleType === 'everyday') return true;
+    if (ca.scheduleType === 'school_weekdays') return isSchoolDayToday;
+    if (ca.scheduleType === 'weekends_holidays') return !isSchoolDayToday;
+    return true;
+  });
+}
+
+function buildNextActivityAnnouncement(
+  clock: EffectiveClock,
+  settings: AppSettings,
+  customActions: CustomAction[],
+  permissions: Record<string, ActionPermission>,
+  builtInTimelineIds: BuiltInActionId[],
+  isSaturdayFreeDay: boolean,
+  hasPenaltyMembers: boolean
+): string {
+  const m = clock.totalMinutes;
+  interface UpcomingCandidate {
+    startMin: number;
+    priority: number;
+    label: string;
+    windowText: string;
+  }
+
+  const candidates: UpcomingCandidate[] = [];
+
+  builtInTimelineIds.forEach((id, idx) => {
+    const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
+    const perm = permissions[id];
+    const cs = perm?.customStartTime?.trim();
+    const ce = perm?.customEndTime?.trim();
+    const fallback = BUILTIN_DEFAULT_TIME_WINDOWS[id];
+    const startStr = cs && /^[0-2][0-9]:[0-5][0-9]$/.test(cs) ? cs : fallback.startTime;
+    const endStr = ce && /^[0-2][0-9]:[0-5][0-9]$/.test(ce) ? ce : fallback.endTime;
+    const startMin = parseMinutes(startStr);
+    if (startMin > m) {
+      candidates.push({
+        startMin,
+        priority: idx,
+        label: def.shortLabel,
+        windowText: `${startStr}–${endStr} น.`,
+      });
+    }
+  });
+
+  const todayCustom = getScheduledCustomActionsForToday(clock, settings, customActions);
+  todayCustom.forEach((ca, idx) => {
+    const startMin = parseMinutes(ca.startTime);
+    if (startMin > m) {
+      candidates.push({
+        startMin,
+        priority: 100 + idx,
+        label: ca.label,
+        windowText: `${ca.startTime}–${ca.endTime} น.`,
+      });
+    }
+  });
+
+  candidates.sort((a, b) => a.startMin - b.startMin || a.priority - b.priority);
+
+  if (candidates.length > 0) {
+    const next = candidates[0];
+    return `กิจกรรมต่อไป: ${next.label} (${next.windowText})`;
+  }
+
+  if (isSaturdayFreeDay && !hasPenaltyMembers) {
+    return 'วันเสาร์ Free Day · พักผ่อนตามอัธยาศัย';
+  }
+  return 'คืนมือถือไม่เกิน 22:45 น.';
+}
+
 export function getActiveSchedule(
   clock: EffectiveClock,
   settings: AppSettings,
@@ -445,22 +538,49 @@ export function getActiveSchedule(
   const day = clock.dayOfWeek;
   const alwaysAvailableActions: ActionDefinition[] = [];
   const activeCustomDefs = getActiveCustomActions(clock, settings, customActions);
+  const hasPenaltyMembers = members.some((kid) => kid.noFreeDayPenalty);
 
-  const attachCustom = (ctx: ActiveScheduleContext): ActiveScheduleContext => ({
+  const attachCustomAndNext = (
+    ctx: ActiveScheduleContext,
+    builtInTimelineIds: BuiltInActionId[]
+  ): ActiveScheduleContext => ({
     ...ctx,
     activeActions: [...ctx.activeActions, ...activeCustomDefs],
+    nextActivityAnnouncement: buildNextActivityAnnouncement(
+      clock,
+      settings,
+      customActions,
+      permissions,
+      builtInTimelineIds,
+      ctx.isSaturdayFreeDay,
+      hasPenaltyMembers
+    ),
   });
+
+  const weekdayTimeline = (isNoUniform: boolean): BuiltInActionId[] =>
+    isNoUniform
+      ? ['breakfast', 'go_school_junior', 'go_school_senior', 'return_home', 'friday_phone', 'homework_extend', 'bedtime_return']
+      : ['breakfast', 'go_school_junior', 'go_school_senior', 'return_home', 'uniform_and_phone', 'cartoon_register', 'homework_extend', 'bedtime_return'];
+
+  const holidayTimeline = (subMode: HolidaySubMode): BuiltInActionId[] =>
+    subMode === 'last_night'
+      ? ['sunday_prep_phone', 'homework_extend', 'sunday_bedtime']
+      : ['holiday_phone', 'homework_extend', 'bedtime_return'];
+
+  const sundayTimeline: BuiltInActionId[] = ['sunday_wakeup', 'sunday_prep_phone', 'homework_extend', 'sunday_bedtime'];
+  const saturdayTimeline: BuiltInActionId[] = hasPenaltyMembers ? ['bedtime_return'] : [];
 
   // 1. Manual Holiday Override (Admin explicitly forced Holiday mode)
   if (settings.dayMode === 'holiday') {
-    return attachCustom(
+    return attachCustomAndNext(
       buildHolidaySchedule(
         m,
         settings.holidaySubMode,
         'โหมดวันหยุดยาว (ตั้งค่าโดยพี่เลี้ยง)',
         alwaysAvailableActions,
         permissions
-      )
+      ),
+      holidayTimeline(settings.holidaySubMode)
     );
   }
 
@@ -469,26 +589,36 @@ export function getActiveSchedule(
     const info = clock.calendarInfo;
 
     if (info.category === 'saturday_freeday') {
-      return attachCustom(buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions));
+      return attachCustomAndNext(
+        buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions),
+        saturdayTimeline
+      );
     }
 
     if (info.category === 'sunday_pre_school') {
-      return attachCustom(buildSundaySchedule(m, alwaysAvailableActions, permissions));
+      return attachCustomAndNext(
+        buildSundaySchedule(m, alwaysAvailableActions, permissions),
+        sundayTimeline
+      );
     }
 
     if (info.category === 'holiday_last_night') {
       const label = info.holidayName
         ? info.holidayName
         : `วันหยุดยาว ${info.consecutiveOffDays} วัน`;
-      return attachCustom(buildHolidaySchedule(m, 'last_night', label, alwaysAvailableActions, permissions));
+      return attachCustomAndNext(
+        buildHolidaySchedule(m, 'last_night', label, alwaysAvailableActions, permissions),
+        holidayTimeline('last_night')
+      );
     }
 
     if (info.category === 'public_holiday' || info.category === 'long_weekend') {
       const subMode: HolidaySubMode = settings.autoHolidayHasCaretaker
         ? 'with_caretaker'
         : 'no_caretaker';
-      return attachCustom(
-        buildHolidaySchedule(m, subMode, info.badgeText, alwaysAvailableActions, permissions)
+      return attachCustomAndNext(
+        buildHolidaySchedule(m, subMode, info.badgeText, alwaysAvailableActions, permissions),
+        holidayTimeline(subMode)
       );
     }
 
@@ -501,27 +631,35 @@ export function getActiveSchedule(
         ? `${clock.dayName} (วันเรียนปกติ · พรุ่งนี้วันหยุดงดตรวจชุด)`
         : `${clock.dayName} (วันไปโรงเรียนปกติ)`;
 
-    return attachCustom(
-      buildSchoolWeekdaySchedule(clock, isFridayOrEveOfHoliday, title, alwaysAvailableActions, permissions)
+    return attachCustomAndNext(
+      buildSchoolWeekdaySchedule(clock, isFridayOrEveOfHoliday, title, alwaysAvailableActions, permissions),
+      weekdayTimeline(isFridayOrEveOfHoliday)
     );
   }
 
   // 3. Manual Normal Mode (strictly by day-of-week Mon–Sun ignoring holiday calendar)
   if (day === 6) {
-    return attachCustom(buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions));
+    return attachCustomAndNext(
+      buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions),
+      saturdayTimeline
+    );
   }
   if (day === 0) {
-    return attachCustom(buildSundaySchedule(m, alwaysAvailableActions, permissions));
+    return attachCustomAndNext(
+      buildSundaySchedule(m, alwaysAvailableActions, permissions),
+      sundayTimeline
+    );
   }
   const isFriday = day === 5;
-  return attachCustom(
+  return attachCustomAndNext(
     buildSchoolWeekdaySchedule(
       clock,
       isFriday,
       isFriday ? 'วันศุกร์ (วันเรียนปกติ · งดตรวจชุดเย็น)' : `${clock.dayName} (วันไปโรงเรียนปกติ)`,
       alwaysAvailableActions,
       permissions
-    )
+    ),
+    weekdayTimeline(isFriday)
   );
 }
 
