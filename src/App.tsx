@@ -160,6 +160,10 @@ export default function App() {
   // Modals & Admin view state (isBearExpanded: false = centered bear only, true = announcement + action buttons)
   const [isBearExpanded, setIsBearExpanded] = useState(false);
   const [selectedAction, setSelectedAction] = useState<ActionDefinition | null>(null);
+  const [preselectedCheckIn, setPreselectedCheckIn] = useState<{
+    member: Member;
+    method: 'pin' | 'camera';
+  } | null>(null);
   const [permissionConfigAction, setPermissionConfigAction] = useState<ActionDefinition | null>(null);
   const [addCustomActionOpen, setAddCustomActionOpen] = useState(false);
   const [caregiverModalOpen, setCaregiverModalOpen] = useState(false);
@@ -433,27 +437,33 @@ export default function App() {
   );
 
   const handleConfirmCheckIn = useCallback(
-    async (member: Member, verifiedByAdmin: boolean, meta?: CheckInSubmissionMeta) => {
-      if (!selectedAction) return;
+    async (
+      member: Member,
+      verifiedByAdmin: boolean,
+      meta?: CheckInSubmissionMeta,
+      explicitAction?: ActionDefinition
+    ) => {
+      const targetAction = explicitAction ?? selectedAction;
+      if (!targetAction) return;
 
       const method = meta?.method ?? 'pin';
       let lateMinutes = 0;
       let fineAmount = 0;
       let note = '';
 
-      if (selectedAction.id === 'go_school_junior') {
+      if (targetAction.id === 'go_school_junior') {
         const fee = calculateSchoolLateFee(clock, member, state.settings.schoolJuniorCutoff);
         lateMinutes = fee.lateMinutes;
         fineAmount = fee.fineAmount;
         note = lateMinutes === 0 ? 'เด็กเล็กไปโรงเรียนตรงเวลา' : `สาย ${lateMinutes} นาที`;
-      } else if (selectedAction.id === 'go_school_senior') {
+      } else if (targetAction.id === 'go_school_senior') {
         const fee = calculateSchoolLateFee(clock, member, state.settings.schoolSeniorCutoff);
         lateMinutes = fee.lateMinutes;
         fineAmount = fee.fineAmount;
         note = lateMinutes === 0 ? 'เด็กโตไปโรงเรียนตรงเวลา' : `สาย ${lateMinutes} นาที`;
-      } else if (selectedAction.id === 'homework_extend') {
+      } else if (targetAction.id === 'homework_extend') {
         note = 'ได้รับสิทธิ์คืนมือถือ 22:45 น.';
-      } else if (selectedAction.id === 'deposit_charge') {
+      } else if (targetAction.id === 'deposit_charge') {
         note = 'ฝากคืน / ฝากชาร์จแบต';
       } else if (method === 'camera') {
         note = 'ยืนยันด้วยภาพถ่ายกล้อง';
@@ -463,25 +473,25 @@ export default function App() {
 
       // Determine updated phone status based on the action
       let nextPhoneStatus: PhoneStatus = member.phoneStatus;
-      const matchedCustom = state.customActions.find((ca) => ca.id === selectedAction.id);
+      const matchedCustom = state.customActions.find((ca) => ca.id === targetAction.id);
       if (matchedCustom) {
         if (matchedCustom.phoneEffect !== 'none') {
           nextPhoneStatus = matchedCustom.phoneEffect;
         }
       } else if (
-        selectedAction.id === 'uniform_and_phone' ||
-        selectedAction.id === 'friday_phone' ||
-        selectedAction.id === 'sunday_prep_phone' ||
-        selectedAction.id === 'holiday_phone'
+        targetAction.id === 'uniform_and_phone' ||
+        targetAction.id === 'friday_phone' ||
+        targetAction.id === 'sunday_prep_phone' ||
+        targetAction.id === 'holiday_phone'
       ) {
         nextPhoneStatus = 'with_kid';
       } else if (
-        selectedAction.id === 'return_home' ||
-        selectedAction.id === 'bedtime_return' ||
-        selectedAction.id === 'sunday_bedtime'
+        targetAction.id === 'return_home' ||
+        targetAction.id === 'bedtime_return' ||
+        targetAction.id === 'sunday_bedtime'
       ) {
         nextPhoneStatus = 'stored';
-      } else if (selectedAction.id === 'deposit_charge') {
+      } else if (targetAction.id === 'deposit_charge') {
         nextPhoneStatus = 'charging_deposit';
       }
 
@@ -498,8 +508,8 @@ export default function App() {
         memberId: member.id,
         memberNickname: member.nickname,
         memberTeam: member.team,
-        actionId: selectedAction.id,
-        actionLabel: selectedAction.label,
+        actionId: targetAction.id,
+        actionLabel: targetAction.label,
         dateKey: clock.dateKey,
         timeString: clock.timeString,
         timestamp: new Date(Date.now() + internetTimeOffsetMs).toISOString(),
@@ -542,7 +552,7 @@ export default function App() {
 
       const fineText = fineAmount > 0 ? ` (สาย ${lateMinutes} นาที · ค่าปรับ ${fineAmount} บ.)` : '';
       setToastMessage(
-        `${member.nickname} บันทึก "${selectedAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
+        `${member.nickname} บันทึก "${targetAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
       );
 
       // Zero-login auto-sync to shared Google Sheet (with crisp photo if captured)
@@ -579,6 +589,25 @@ export default function App() {
       state.settings.schoolSeniorCutoff,
       state.customActions,
     ]
+  );
+
+  const handleSelectMemberForAction = useCallback(
+    (action: ActionDefinition, member: Member, preferredMethod: 'pin' | 'camera') => {
+      const verificationMode = state.permissions[action.id]?.verificationMode ?? 'pin';
+      if (verificationMode === 'no_pin') {
+        void handleConfirmCheckIn(member, false, { method: 'no_pin' }, action);
+        return;
+      }
+      const method: 'pin' | 'camera' =
+        verificationMode === 'camera'
+          ? 'camera'
+          : verificationMode === 'pin'
+          ? 'pin'
+          : preferredMethod;
+      setPreselectedCheckIn({ member, method });
+      setSelectedAction(action);
+    },
+    [state.permissions, handleConfirmCheckIn]
   );
 
   const handleUpdateMemberPin = useCallback((memberId: string, newPin: string) => {
@@ -2611,7 +2640,7 @@ export default function App() {
             <div
               className={`w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
                 !isBearExpanded
-                  ? 'py-8'
+                  ? 'py-2 @tablet:py-4'
                   : 'py-6 @tablet:py-10 space-y-5 @tablet:space-y-7'
               }`}
             >
@@ -2657,7 +2686,11 @@ export default function App() {
                     settings={state.settings}
                     schoolJuniorCutoff={state.settings.schoolJuniorCutoff}
                     schoolSeniorCutoff={state.settings.schoolSeniorCutoff}
-                    onSelectAction={(action) => setSelectedAction(action)}
+                    onSelectAction={(action) => {
+                      setPreselectedCheckIn(null);
+                      setSelectedAction(action);
+                    }}
+                    onSelectMemberForAction={handleSelectMemberForAction}
                     onConfigureActionPermission={(action) => setPermissionConfigAction(action)}
                     onOpenAddAction={() => setAddCustomActionOpen(true)}
                     onClosePanel={() => setIsBearExpanded(false)}
@@ -2712,6 +2745,8 @@ export default function App() {
           {/* Step-by-Step Name Picker + 4-Digit PIN or Camera Verification Modal */}
           <ActionCheckInModal
             action={selectedAction}
+            initialMember={preselectedCheckIn?.member ?? null}
+            initialMethod={preselectedCheckIn?.method ?? 'pin'}
             members={state.members}
             logs={state.logs}
             permissions={state.permissions}
@@ -2725,7 +2760,10 @@ export default function App() {
             internetTimeOffsetMs={internetTimeOffsetMs}
             internetTimeSynced={internetTimeSynced}
             lineNotifyEnabled={state.settings.lineNotifyEnabled}
-            onClose={() => setSelectedAction(null)}
+            onClose={() => {
+              setSelectedAction(null);
+              setPreselectedCheckIn(null);
+            }}
             onConfirmCheckIn={handleConfirmCheckIn}
             onOpenPermissionSettings={(action) => setPermissionConfigAction(action)}
           />

@@ -28,6 +28,8 @@ export interface CheckInSubmissionMeta {
 
 interface ActionCheckInModalProps {
   action: ActionDefinition | null;
+  initialMember?: Member | null;
+  initialMethod?: 'pin' | 'camera';
   members: Member[];
   logs: CheckInLog[];
   permissions: Record<string, ActionPermission>;
@@ -54,6 +56,8 @@ const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
 
 export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
   action,
+  initialMember = null,
+  initialMethod = 'pin',
   members,
   logs,
   permissions,
@@ -71,20 +75,20 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
   onConfirmCheckIn,
   onOpenPermissionSettings,
 }) => {
-  const [selectedMember, setSelectedMember] = useState<Member | null>(null);
-  const [activeStepMethod, setActiveStepMethod] = useState<'pin' | 'camera'>('pin');
+  const [selectedMember, setSelectedMember] = useState<Member | null>(initialMember);
+  const [activeStepMethod, setActiveStepMethod] = useState<'pin' | 'camera'>(initialMethod);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
   const [isSubmittingPhoto, setIsSubmittingPhoto] = useState(false);
 
   useEffect(() => {
-    setSelectedMember(null);
-    setActiveStepMethod('pin');
+    setSelectedMember(initialMember ?? null);
+    setActiveStepMethod(initialMethod ?? 'pin');
     setPin('');
     setError('');
     setIsSubmittingPhoto(false);
-  }, [action]);
+  }, [action, initialMember, initialMethod]);
 
   const verificationMode: VerificationMode = action
     ? permissions[action.id]?.verificationMode ?? 'pin'
