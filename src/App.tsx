@@ -7,6 +7,7 @@ import { AddCustomActionModal } from './components/AddCustomActionModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminAccountRole, AdminPinModal } from './components/AdminPinModal';
 import { BearMascotHero } from './components/BearMascotHero';
+import { BearUsageGuideModal } from './components/BearUsageGuideModal';
 import { BirthdayCakeFollower } from './components/BirthdayCakeFollower';
 import { BirthdayCakeModal } from './components/BirthdayCakeModal';
 import {
@@ -164,6 +165,7 @@ export default function App() {
   const [caregiverModalOpen, setCaregiverModalOpen] = useState(false);
   const [birthdayModalCakeKey, setBirthdayModalCakeKey] = useState<string | null>(null);
   const [quickQaOpen, setQuickQaOpen] = useState(false);
+  const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
   const [offHoursOpen, setOffHoursOpen] = useState(false);
@@ -2613,7 +2615,7 @@ export default function App() {
                   : 'py-6 @tablet:py-10 space-y-5 @tablet:space-y-7'
               }`}
             >
-              {/* Sitting Bear SVG — Nose = Caregiver Bear Calendar & Leave Hub; Tummy = Kids panel; Right Paw = Quick Q&A; Left Cheek = Mock Time; Forehead = Admin/Creator */}
+              {/* Sitting Bear SVG — Forehead = Manager/Creator; Nose = Caregiver; Left Cheek = Mock Time; Tummy = Kids panel; Left Paw = Quick Q&A; Right Paw = Usage Guide (PDF/PNG) */}
               <BearMascotHero
                 clock={clock}
                 schedule={schedule}
@@ -2625,6 +2627,7 @@ export default function App() {
                 onTummyClick={() => setIsBearExpanded((prev) => !prev)}
                 onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
                 onOpenQuickQa={() => setQuickQaOpen(true)}
+                onOpenUsageGuide={() => setUsageGuideOpen(true)}
                 onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
                 onOpenKidExtras={() => setKidExtrasOpen(true)}
                 onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -2798,7 +2801,7 @@ export default function App() {
             />
           )}
 
-          {/* Quick Q&A Modal triggered by tapping bear's right hind paw */}
+          {/* Quick Q&A Modal triggered by tapping bear's left hind paw */}
           <QuickQaModal
             open={quickQaOpen}
             state={state}
@@ -2806,6 +2809,17 @@ export default function App() {
             schedule={schedule}
             birthdayCelebrants={birthdayCelebrants}
             onClose={() => setQuickQaOpen(false)}
+            onOpenUsageGuide={() => {
+              setQuickQaOpen(false);
+              setUsageGuideOpen(true);
+            }}
+          />
+
+          {/* Bear Usage Guide Modal (Pointer Arrows + Printable PDF / PNG) triggered by tapping bear's right hind paw */}
+          <BearUsageGuideModal
+            open={usageGuideOpen}
+            onClose={() => setUsageGuideOpen(false)}
+            onOpenQuickQa={() => setQuickQaOpen(true)}
           />
 
           {/* Secret Admin / Creator PIN Modal (Admin: 9292, Creator: 1629) */}

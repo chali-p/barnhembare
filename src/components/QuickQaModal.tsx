@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { BookOpen, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { AppStateData } from '../types/routine';
 import { BirthdayCelebrant } from '../utils/birthdayUtils';
 import { answerQuickQuestion } from '../utils/quickQaEngine';
@@ -12,6 +12,7 @@ interface QuickQaModalProps {
   schedule: ActiveScheduleContext;
   birthdayCelebrants: BirthdayCelebrant[];
   onClose: () => void;
+  onOpenUsageGuide?: () => void;
 }
 
 interface QaMessage {
@@ -36,6 +37,7 @@ export const QuickQaModal: React.FC<QuickQaModalProps> = ({
   schedule,
   birthdayCelebrants,
   onClose,
+  onOpenUsageGuide,
 }) => {
   const [messages, setMessages] = useState<QaMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
@@ -153,6 +155,17 @@ export const QuickQaModal: React.FC<QuickQaModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenUsageGuide && (
+              <button
+                type="button"
+                onClick={onOpenUsageGuide}
+                title="เปิดคู่มือวิธีใช้งานน้องหมี (อุ้งเท้าขวา)"
+                className="min-h-[38px] px-3 rounded-xl bg-white/85 hover:bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-display font-semibold text-[#047857] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">วิธีใช้ / PDF</span>
+              </button>
+            )}
             {messages.length > 0 && (
               <button
                 type="button"
