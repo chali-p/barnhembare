@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
+  Car,
   Check,
   Edit3,
   KeyRound,
@@ -43,6 +44,8 @@ interface CaregiverActionPermissionsTabProps {
   onUpdateCustomAction: (updated: CustomAction) => void;
   onDeleteCustomAction: (actionId: ActionId) => void;
   onOpenAddCustomAction: () => void;
+  activeOffHoursCount?: number;
+  onOpenOffHours?: () => void;
 }
 
 const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
@@ -57,6 +60,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   onUpdateCustomAction,
   onDeleteCustomAction,
   onOpenAddCustomAction,
+  activeOffHoursCount = 0,
+  onOpenOffHours,
 }) => {
   const [unlocked, setUnlocked] = useState(false);
   const [unlockedBy, setUnlockedBy] = useState('');
@@ -321,7 +326,22 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenOffHours && (
+            <button
+              type="button"
+              onClick={onOpenOffHours}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Car className="w-3.5 h-3.5" />
+              <span>นอกเวลางาน</span>
+              {activeOffHoursCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-white/25 text-white text-[10px] font-bold">
+                  {activeOffHoursCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenAddCustomAction}

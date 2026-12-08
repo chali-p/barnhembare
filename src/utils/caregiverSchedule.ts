@@ -1,6 +1,7 @@
 import {
   AppSettings,
   Caregiver,
+  CaregiverLeaveRequest,
   CaregiverShiftCode,
   CaregiverShiftLog,
 } from '../types/routine';
@@ -279,6 +280,68 @@ export function getShiftWindowMsForDate(
   return { openAtMs, startMs, endMs };
 }
 
+/**
+ * Unlock time for clock-out:
+ * - Normal schedule window: at least 8 hours after clock-in AND not before scheduled shift end.
+ * - Early-unlocked by Admin/Creator (arriving many hours early): strictly 8 hours after clock-in.
+ */
+export function computeCaregiverUnlockClockOutMs(
+  clockInMs: number,
+  dateKey: string,
+  shiftCode: CaregiverShiftCode,
+  isEarlyUnlocked = false
+): number {
+  const eightHoursAfterInMs = clockInMs + CAREGIVER_SHIFT_DURATION_MS;
+  if (isEarlyUnlocked) {
+    return eightHoursAfterInMs;
+  }
+  const shiftEndMs = getShiftWindowMsForDate(dateKey, shiftCode).endMs;
+  return Math.max(eightHoursAfterInMs, shiftEndMs);
+}
+
+export function isCaregiverEarlyUnlockedForDate(
+  caregiverId: string,
+  dateKey: string,
+  settings: AppSettings
+): boolean {
+  return (
+    settings.caregiverEarlyUnlockDateKey === dateKey &&
+    Array.isArray(settings.caregiverEarlyUnlockIds) &&
+    settings.caregiverEarlyUnlockIds.includes(caregiverId)
+  );
+}
+
+export function getCaregiverDayLog(
+  caregiverId: string,
+  dateKey: string,
+  caregiverLogs: CaregiverShiftLog[]
+): CaregiverShiftLog | null {
+  return (
+    caregiverLogs.find((l) => l.caregiverId === caregiverId && l.dateKey === dateKey) ?? null
+  );
+}
+
+export function getCaregiverReplacementInfo(
+  caregiverId: string,
+  dateKey: string,
+  daySchedule: ResolvedDayCaregiverSchedule,
+  caregiverLeaves: CaregiverLeaveRequest[]
+): { shiftCode: CaregiverShiftCode; replacingNickname: string } | null {
+  for (const lv of caregiverLeaves) {
+    if (lv.status === 'cancelled') continue;
+    if (!lv.dates.includes(dateKey)) continue;
+    if (lv.replacementCaregiverId !== caregiverId) continue;
+    const replacedShift = getScheduledShiftForCaregiver(lv.caregiverId, daySchedule);
+    if (replacedShift) {
+      return {
+        shiftCode: replacedShift,
+        replacingNickname: lv.caregiverNickname,
+      };
+    }
+  }
+  return null;
+}
+
 export function formatTimeFromMs(ms: number): string {
   const dt = new Date(ms);
   return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
@@ -305,10 +368,15 @@ export function formatCountdownHHMM(ms: number): string {
 export interface CaregiverLiveStatus {
   caregiver: Caregiver;
   scheduledShift: CaregiverShiftCode | null;
+  replacementShift: CaregiverShiftCode | null;
+  replacingNickname: string | null;
+  authorizedShift: CaregiverShiftCode | null;
+  activeLeaveToday: CaregiverLeaveRequest | null;
   isOffToday: boolean;
   isNightWatchTonight: boolean;
   activeLog: CaregiverShiftLog | null;
   completedLogsToday: CaregiverShiftLog[];
+  hasCompletedToday: boolean;
   // When activeLog exists:
   elapsedMs: number;
   remainingMs: number;
@@ -316,8 +384,12 @@ export interface CaregiverLiveStatus {
   canClockOut: boolean;
   unlockClockOutTimeLabel: string | null;
   // When not clocked in yet:
+  isEarlyUnlockedToday: boolean;
   clockInWindowOpen: boolean;
+  clockInBeforeOpen: boolean;
+  clockInAfterEnd: boolean;
   clockInOpensAtLabel: string | null;
+  clockInEndsAtLabel: string | null;
   isWithinScheduledShiftNow: boolean;
 }
 
@@ -325,7 +397,8 @@ export function evaluateCaregiverStatuses(
   caregivers: Caregiver[],
   caregiverLogs: CaregiverShiftLog[],
   clock: EffectiveClock,
-  settings: AppSettings
+  settings: AppSettings,
+  caregiverLeaves: CaregiverLeaveRequest[] = []
 ): {
   daySchedule: ResolvedDayCaregiverSchedule;
   statuses: CaregiverLiveStatus[];
@@ -345,6 +418,21 @@ export function evaluateCaregiverStatuses(
 
   const statuses: CaregiverLiveStatus[] = caregivers.map((caregiver) => {
     const scheduledShift = getScheduledShiftForCaregiver(caregiver.id, daySchedule);
+    const replacementInfo = scheduledShift
+      ? null
+      : getCaregiverReplacementInfo(caregiver.id, clock.dateKey, daySchedule, caregiverLeaves);
+    const replacementShift = replacementInfo?.shiftCode ?? null;
+    const replacingNickname = replacementInfo?.replacingNickname ?? null;
+    const authorizedShift = scheduledShift ?? replacementShift;
+
+    const activeLeaveToday =
+      caregiverLeaves.find(
+        (l) =>
+          l.caregiverId === caregiver.id &&
+          (l.status === 'approved' || l.status === 'admin_recorded') &&
+          l.dates.includes(clock.dateKey)
+      ) ?? null;
+
     const isOffToday = daySchedule.offIds.includes(caregiver.id);
     const isNightWatchTonight = daySchedule.nightWatchId === caregiver.id;
 
@@ -360,6 +448,7 @@ export function evaluateCaregiverStatuses(
         l.status === 'completed' &&
         l.dateKey === clock.dateKey
     );
+    const hasCompletedToday = completedLogsToday.length > 0;
 
     let elapsedMs = 0;
     let remainingMs = 0;
@@ -375,32 +464,58 @@ export function evaluateCaregiverStatuses(
       unlockClockOutTimeLabel = formatTimeFromMs(activeLog.unlockClockOutMs);
     }
 
-    let clockInWindowOpen = true;
+    const isEarlyUnlockedToday = isCaregiverEarlyUnlockedForDate(
+      caregiver.id,
+      clock.dateKey,
+      settings
+    );
+
+    let clockInWindowOpen = false;
+    let clockInBeforeOpen = false;
+    let clockInAfterEnd = false;
     let clockInOpensAtLabel: string | null = null;
+    let clockInEndsAtLabel: string | null = null;
     let isWithinScheduledShiftNow = false;
 
-    if (scheduledShift) {
-      const win = getShiftWindowMsForDate(clock.dateKey, scheduledShift);
-      // Pre-open 8 hours before shift start through shift end (and allow late clock-in during shift)
-      clockInWindowOpen = effectiveNowMs >= win.openAtMs;
+    if (authorizedShift) {
+      const win = getShiftWindowMsForDate(clock.dateKey, authorizedShift);
       clockInOpensAtLabel = formatTimeFromMs(win.openAtMs);
-      isWithinScheduledShiftNow = effectiveNowMs >= win.startMs && effectiveNowMs <= win.endMs;
+      clockInEndsAtLabel = formatTimeFromMs(win.endMs);
+      clockInBeforeOpen = !isEarlyUnlockedToday && effectiveNowMs < win.openAtMs;
+      clockInAfterEnd = effectiveNowMs > win.endMs;
+      clockInWindowOpen =
+        !activeLeaveToday &&
+        !activeLog &&
+        !hasCompletedToday &&
+        (isEarlyUnlockedToday || effectiveNowMs >= win.openAtMs) &&
+        effectiveNowMs <= win.endMs;
+      isWithinScheduledShiftNow =
+        !activeLeaveToday && effectiveNowMs >= win.startMs && effectiveNowMs <= win.endMs;
     }
 
     return {
       caregiver,
       scheduledShift,
+      replacementShift,
+      replacingNickname,
+      authorizedShift,
+      activeLeaveToday,
       isOffToday,
       isNightWatchTonight,
       activeLog,
       completedLogsToday,
+      hasCompletedToday,
       elapsedMs,
       remainingMs,
       progressPercent,
       canClockOut,
       unlockClockOutTimeLabel,
+      isEarlyUnlockedToday,
       clockInWindowOpen,
+      clockInBeforeOpen,
+      clockInAfterEnd,
       clockInOpensAtLabel,
+      clockInEndsAtLabel,
       isWithinScheduledShiftNow,
     };
   });

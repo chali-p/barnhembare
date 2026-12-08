@@ -11,9 +11,38 @@ import { INITIAL_CAREGIVERS } from '../utils/caregiverSchedule';
 
 export const ADMIN_DEFAULT_PIN = '9292';
 export const CREATOR_DEFAULT_PIN = '1629';
+export const OFF_HOURS_OTP_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 export function isAdminOrCreatorPin(pin: string, adminPin: string): boolean {
   return pin === adminPin || pin === CREATOR_DEFAULT_PIN;
+}
+
+export function getAdminOrCreatorRole(
+  pin: string,
+  adminPin: string
+): 'admin' | 'creator' | null {
+  if (pin === CREATOR_DEFAULT_PIN) return 'creator';
+  if (pin === adminPin) return 'admin';
+  return null;
+}
+
+export function generateSafeFourDigitOtp(excludedPins: string[]): string {
+  const blocked = new Set(
+    excludedPins
+      .map((p) => p.trim())
+      .filter((p) => /^\d{4}$/.test(p))
+  );
+  // Also exclude trivial repetitive pins
+  ['0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '1234', '4321'].forEach(
+    (p) => blocked.add(p)
+  );
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const candidate = String(1000 + Math.floor(Math.random() * 9000));
+    if (!blocked.has(candidate)) {
+      return candidate;
+    }
+  }
+  return String(1000 + (Date.now() % 9000));
 }
 
 export const TEAM_META: Record<
@@ -431,6 +460,34 @@ export const INITIAL_FAQ_ITEMS: FaqItem[] = [
   },
 ];
 
+export function buildOffHoursPersonKey(
+  personRole: string,
+  personName: string,
+  personId?: string
+): string {
+  const cleanId = (personId || '').trim();
+  if (cleanId) return `${personRole}:${cleanId}`;
+  return `${personRole}:${personName.trim().toLowerCase()}`;
+}
+
+export function buildOffHoursDailySummaryId(
+  dateKey: string,
+  personRole: string,
+  personName: string,
+  personId?: string
+): string {
+  const key = buildOffHoursPersonKey(personRole, personName, personId);
+  // Deterministic non-negative FNV-1a hash in base36 (strictly ASCII [a-z0-9_-] <= 80 chars for Firestore)
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : 'unknown-date';
+  const safeRole = personRole.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'other';
+  return `ohsum-${safeDate}-${safeRole}-${(hash >>> 0).toString(36)}`;
+}
+
 export function createInitialAppState(): AppStateData {
   return {
     members: INITIAL_MEMBERS.map((m) => ({ ...m })),
@@ -443,6 +500,9 @@ export function createInitialAppState(): AppStateData {
     caregiverLogs: [],
     caregiverLeaves: [],
     kidExtraRecords: [],
+    offHoursLogs: [],
+    offHoursOtps: [],
+    offHoursSummaries: [],
     settings: {
       dayMode: 'auto',
       holidaySubMode: 'with_caretaker',
@@ -466,6 +526,8 @@ export function createInitialAppState(): AppStateData {
       caregiverWeekendSchoolDay: false,
       caregiverRequirePin: true,
       caregiverLineNotifyEnabled: true,
+      caregiverEarlyUnlockDateKey: '',
+      caregiverEarlyUnlockIds: [],
       googleSheetId: '',
       googleSheetTitle: '',
       googleSheetUrl: '',

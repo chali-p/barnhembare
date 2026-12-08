@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -30,6 +31,11 @@ import {
   KidExtraRecord,
   KidExtraStatus,
   Member,
+  OffHoursAuthMethod,
+  OffHoursDailySummary,
+  OffHoursLog,
+  OffHoursOtp,
+  OffHoursPersonRole,
   PhoneStatus,
   TeamId,
   VerificationMode,
@@ -98,6 +104,10 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
       : 'bear_pink',
     caregiverWeekendSchoolDay: Boolean(settings.caregiverWeekendSchoolDay),
     caregiverRequirePin: Boolean(settings.caregiverRequirePin),
+    caregiverEarlyUnlockDateKey: clip(settings.caregiverEarlyUnlockDateKey, 10),
+    caregiverEarlyUnlockIds: Array.isArray(settings.caregiverEarlyUnlockIds)
+      ? settings.caregiverEarlyUnlockIds.slice(0, 20).map((id) => sanitizeId(String(id), 64))
+      : [],
     googleSheetTitle: clip(settings.googleSheetTitle, 120),
     googleSheetUrl: clip(settings.googleSheetUrl, 300),
     googleSheetWebhookUrl: clip(settings.googleSheetWebhookUrl, 300),
@@ -720,6 +730,275 @@ export async function deleteKidExtraRecordFromCloud(recordId: string): Promise<v
   }
 }
 
+export async function saveOffHoursLogToCloud(log: OffHoursLog): Promise<void> {
+  const safeId = sanitizeId(log.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursLogs/${safeId}`;
+  const startMs = Number.isFinite(log.startMs) && log.startMs > 0 ? log.startMs : Date.now();
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    personRole: (['driver', 'caregiver', 'member', 'other'] as OffHoursPersonRole[]).includes(
+      log.personRole
+    )
+      ? log.personRole
+      : 'driver',
+    personName: clip(log.personName, 60, 'ผู้ปฏิบัติงาน') || 'ผู้ปฏิบัติงาน',
+    dateKey: sanitizeDateKey(log.dateKey),
+    startTime: sanitizeTimeHHMM(log.startTime, '00:00'),
+    startMs,
+    status: log.status === 'completed' ? 'completed' : 'active',
+    reason: clip(log.reason, 160, 'ปฏิบัติงานนอกเวลางาน') || 'ปฏิบัติงานนอกเวลางาน',
+    authMethod: (['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp'] as OffHoursAuthMethod[]).includes(
+      log.authMethod
+    )
+      ? log.authMethod
+      : 'admin_pin',
+    authorizedByRole: log.authorizedByRole === 'creator' ? 'creator' : 'admin',
+    sheetSynced: Boolean(log.sheetSynced),
+    createdAtIso: clip(log.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (log.personId && log.personId.trim()) {
+    payload.personId = sanitizeId(log.personId, 64);
+  }
+  if (log.endTime && log.endTime.trim()) {
+    payload.endTime = clip(log.endTime, 8);
+  }
+  if (typeof log.endMs === 'number' && Number.isFinite(log.endMs) && log.endMs >= startMs) {
+    payload.endMs = log.endMs;
+  }
+  if (typeof log.durationMinutes === 'number' && Number.isFinite(log.durationMinutes)) {
+    payload.durationMinutes = Math.max(0, Math.min(2880, Math.round(log.durationMinutes)));
+  }
+  if (log.note && log.note.trim()) {
+    payload.note = clip(log.note, 200);
+  }
+  if (log.authOtpCode && /^[0-9]{4}$/.test(log.authOtpCode.trim())) {
+    payload.authOtpCode = log.authOtpCode.trim();
+  }
+  if (log.verificationMethod === 'pin' || log.verificationMethod === 'camera') {
+    payload.verificationMethod = log.verificationMethod;
+  }
+
+  try {
+    await setDoc(subDocRef('offHoursLogs', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function completeOffHoursLogInCloud(
+  logId: string,
+  patch: {
+    endTime: string;
+    endMs: number;
+    durationMinutes: number;
+    note?: string;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursLogs/${safeId}`;
+  const payload: Record<string, unknown> = {
+    status: 'completed',
+    endTime: clip(patch.endTime, 8, '00:00'),
+    endMs: patch.endMs,
+    durationMinutes: Math.max(0, Math.min(2880, Math.round(patch.durationMinutes))),
+    sheetSynced: false,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.note === 'string' && patch.note.trim()) {
+    payload.note = clip(patch.note, 200);
+  }
+
+  try {
+    await updateDoc(subDocRef('offHoursLogs', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function markOffHoursLogSheetSyncedInCloud(logId: string): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursLogs/${safeId}`;
+  try {
+    await updateDoc(subDocRef('offHoursLogs', safeId), {
+      sheetSynced: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteOffHoursLogFromCloud(logId: string): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursLogs/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('offHoursLogs', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
+export async function saveOffHoursOtpToCloud(otp: OffHoursOtp): Promise<void> {
+  const safeId = sanitizeId(otp.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursOtps/${safeId}`;
+  const createdAtMs =
+    Number.isFinite(otp.createdAtMs) && otp.createdAtMs > 0 ? otp.createdAtMs : Date.now();
+  const expiresAtMs =
+    Number.isFinite(otp.expiresAtMs) && otp.expiresAtMs >= createdAtMs
+      ? otp.expiresAtMs
+      : createdAtMs + 15 * 60 * 1000;
+
+  const payload = {
+    id: safeId,
+    code: sanitizePin(otp.code, '0000'),
+    issuedByRole: otp.issuedByRole === 'creator' ? 'creator' : 'admin',
+    createdAtMs,
+    expiresAtMs,
+    used: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(subDocRef('offHoursOtps', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function markOffHoursOtpUsedInCloud(
+  otpId: string,
+  usedByName: string,
+  usedAtMs: number
+): Promise<void> {
+  const safeId = sanitizeId(otpId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursOtps/${safeId}`;
+  try {
+    await updateDoc(subDocRef('offHoursOtps', safeId), {
+      used: true,
+      usedByName: clip(usedByName, 60, 'ผู้ใช้งาน') || 'ผู้ใช้งาน',
+      usedAtMs: Math.max(0, Math.round(usedAtMs)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteOffHoursOtpFromCloud(otpId: string): Promise<void> {
+  const safeId = sanitizeId(otpId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursOtps/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('offHoursOtps', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
+export async function saveOffHoursDailySummaryToCloud(
+  summary: OffHoursDailySummary
+): Promise<void> {
+  const safeId = sanitizeId(summary.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursSummaries/${safeId}`;
+  const ref = subDocRef('offHoursSummaries', safeId);
+
+  const validSessionIds = (Array.isArray(summary.sessionIds) ? summary.sessionIds : [])
+    .map((sid) => sanitizeId(String(sid), 80))
+    .slice(0, 100);
+  if (validSessionIds.length === 0) {
+    validSessionIds.push(`round_${Date.now()}`);
+  }
+
+  const mutableFields: Record<string, unknown> = {
+    id: safeId,
+    dateKey: sanitizeDateKey(summary.dateKey),
+    personRole: ['driver', 'caregiver', 'member', 'other'].includes(summary.personRole)
+      ? summary.personRole
+      : 'driver',
+    personName: clip(summary.personName, 60, 'ผู้ปฏิบัติงาน') || 'ผู้ปฏิบัติงาน',
+    sessionCount: Math.max(1, Math.min(100, Math.round(Number(summary.sessionCount) || 1))),
+    sessionIds: validSessionIds,
+    totalMinutes: Math.max(0, Math.min(2880, Math.round(Number(summary.totalMinutes) || 0))),
+    lockedTime: sanitizeTimeHHMM(summary.lockedTime, '00:00'),
+    lockedAtMs:
+      Number.isFinite(summary.lockedAtMs) && summary.lockedAtMs > 0
+        ? summary.lockedAtMs
+        : Date.now(),
+    authMethod: (
+      ['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp'].includes(summary.authMethod)
+        ? summary.authMethod
+        : 'admin_pin'
+    ) as OffHoursAuthMethod,
+    authorizedByRole: summary.authorizedByRole === 'creator' ? 'creator' : 'admin',
+    sheetSynced: Boolean(summary.sheetSynced),
+    createdAtIso:
+      clip(summary.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (summary.personId && summary.personId.trim()) {
+    mutableFields.personId = sanitizeId(summary.personId, 64);
+  }
+  if (summary.authOtpCode && /^[0-9]{4}$/.test(summary.authOtpCode.trim())) {
+    mutableFields.authOtpCode = summary.authOtpCode.trim();
+  }
+  if (summary.note && summary.note.trim()) {
+    mutableFields.note = clip(summary.note, 200);
+  }
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        sessionCount: mutableFields.sessionCount,
+        sessionIds: mutableFields.sessionIds,
+        totalMinutes: mutableFields.totalMinutes,
+        lockedTime: mutableFields.lockedTime,
+        lockedAtMs: mutableFields.lockedAtMs,
+        authMethod: mutableFields.authMethod,
+        ...(mutableFields.authOtpCode ? { authOtpCode: mutableFields.authOtpCode } : {}),
+        authorizedByRole: mutableFields.authorizedByRole,
+        ...(mutableFields.note ? { note: mutableFields.note } : {}),
+        sheetSynced: mutableFields.sheetSynced,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path, { rethrow: false });
+  }
+}
+
+export async function markOffHoursDailySummarySheetSyncedInCloud(summaryId: string): Promise<void> {
+  const safeId = sanitizeId(summaryId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursSummaries/${safeId}`;
+  try {
+    await updateDoc(subDocRef('offHoursSummaries', safeId), {
+      sheetSynced: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteOffHoursDailySummaryFromCloud(summaryId: string): Promise<void> {
+  const safeId = sanitizeId(summaryId, 80);
+  const path = `households/${HOUSEHOLD_ID}/offHoursSummaries/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('offHoursSummaries', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Real-Time Multi-Device Subscriptions (bounded, zero write-back inside callbacks)
 // ---------------------------------------------------------------------------
@@ -732,6 +1011,9 @@ export interface HouseholdRealtimeHandlers {
   onCaregiverLogs: (logs: CaregiverShiftLog[]) => void;
   onCaregiverLeaves: (leaves: CaregiverLeaveRequest[]) => void;
   onKidExtraRecords?: (records: KidExtraRecord[]) => void;
+  onOffHoursLogs?: (logs: OffHoursLog[]) => void;
+  onOffHoursOtps?: (otps: OffHoursOtp[]) => void;
+  onOffHoursSummaries?: (summaries: OffHoursDailySummary[]) => void;
   onPermissions: (permissions: Record<string, ActionPermission>) => void;
   onCustomActions: (actions: CustomAction[]) => void;
   onSyncStatus?: (connected: boolean) => void;
@@ -786,6 +1068,12 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
         }
         if (typeof d.caregiverRequirePin === 'boolean') {
           patch.caregiverRequirePin = d.caregiverRequirePin;
+        }
+        if (typeof d.caregiverEarlyUnlockDateKey === 'string') {
+          patch.caregiverEarlyUnlockDateKey = d.caregiverEarlyUnlockDateKey;
+        }
+        if (Array.isArray(d.caregiverEarlyUnlockIds)) {
+          patch.caregiverEarlyUnlockIds = d.caregiverEarlyUnlockIds.map(String);
         }
         if (typeof d.googleSheetTitle === 'string') {
           patch.googleSheetTitle = d.googleSheetTitle;
@@ -1164,6 +1452,139 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
             err,
             OperationType.LIST,
             `households/${HOUSEHOLD_ID}/kidExtraRecords`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
+
+  // 10. Off-Hours Work/Driving Logs
+  if (handlers.onOffHoursLogs) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('offHoursLogs'), orderBy('startMs', 'desc'), limit(120)),
+        (snap) => {
+          const logs: OffHoursLog[] = snap.docs.map((d) => {
+            const v = d.data();
+            return {
+              id: String(v.id ?? d.id),
+              personRole: (['driver', 'caregiver', 'member', 'other'].includes(v.personRole)
+                ? v.personRole
+                : 'driver') as OffHoursPersonRole,
+              personId: typeof v.personId === 'string' ? v.personId : undefined,
+              personName: String(v.personName ?? ''),
+              dateKey: String(v.dateKey ?? ''),
+              startTime: String(v.startTime ?? '00:00'),
+              startMs: Number(v.startMs ?? 0),
+              endTime: typeof v.endTime === 'string' ? v.endTime : undefined,
+              endMs: typeof v.endMs === 'number' ? v.endMs : undefined,
+              durationMinutes: typeof v.durationMinutes === 'number' ? v.durationMinutes : undefined,
+              status: v.status === 'completed' ? 'completed' : 'active',
+              reason: String(v.reason ?? ''),
+              note: typeof v.note === 'string' ? v.note : undefined,
+              authMethod: (['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp'].includes(
+                v.authMethod
+              )
+                ? v.authMethod
+                : 'admin_pin') as OffHoursAuthMethod,
+              authOtpCode: typeof v.authOtpCode === 'string' ? v.authOtpCode : undefined,
+              authorizedByRole: v.authorizedByRole === 'creator' ? 'creator' : 'admin',
+              verificationMethod:
+                v.verificationMethod === 'camera' || v.verificationMethod === 'pin'
+                  ? v.verificationMethod
+                  : undefined,
+              sheetSynced: Boolean(v.sheetSynced),
+              createdAtIso: String(v.createdAtIso ?? ''),
+            };
+          });
+          handlers.onOffHoursLogs?.(logs);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/offHoursLogs`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
+
+  // 11. Remote 4-digit Random OTPs issued by Manager or Creator
+  if (handlers.onOffHoursOtps) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('offHoursOtps'), orderBy('createdAtMs', 'desc'), limit(20)),
+        (snap) => {
+          const otps: OffHoursOtp[] = snap.docs.map((d) => {
+            const v = d.data();
+            return {
+              id: String(v.id ?? d.id),
+              code: String(v.code ?? '0000'),
+              issuedByRole: v.issuedByRole === 'creator' ? 'creator' : 'admin',
+              createdAtMs: Number(v.createdAtMs ?? 0),
+              expiresAtMs: Number(v.expiresAtMs ?? 0),
+              used: Boolean(v.used),
+              usedByName: typeof v.usedByName === 'string' ? v.usedByName : undefined,
+              usedAtMs: typeof v.usedAtMs === 'number' ? v.usedAtMs : undefined,
+            };
+          });
+          handlers.onOffHoursOtps?.(otps);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/offHoursOtps`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
+
+  // 12. Daily Off-Hours Locked Summaries
+  if (handlers.onOffHoursSummaries) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('offHoursSummaries'), orderBy('lockedAtMs', 'desc'), limit(60)),
+        (snap) => {
+          const summaries: OffHoursDailySummary[] = snap.docs.map((d) => {
+            const v = d.data();
+            return {
+              id: String(v.id ?? d.id),
+              dateKey: String(v.dateKey ?? ''),
+              personRole: (['driver', 'caregiver', 'member', 'other'].includes(v.personRole)
+                ? v.personRole
+                : 'driver') as OffHoursPersonRole,
+              personId: typeof v.personId === 'string' ? v.personId : undefined,
+              personName: String(v.personName ?? ''),
+              sessionCount: Number(v.sessionCount ?? 1),
+              sessionIds: Array.isArray(v.sessionIds) ? v.sessionIds.map(String) : [],
+              totalMinutes: Number(v.totalMinutes ?? 0),
+              lockedTime: String(v.lockedTime ?? '00:00'),
+              lockedAtMs: Number(v.lockedAtMs ?? 0),
+              authMethod: (['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp'].includes(
+                v.authMethod
+              )
+                ? v.authMethod
+                : 'admin_pin') as OffHoursAuthMethod,
+              authOtpCode: typeof v.authOtpCode === 'string' ? v.authOtpCode : undefined,
+              authorizedByRole: v.authorizedByRole === 'creator' ? 'creator' : 'admin',
+              note: typeof v.note === 'string' ? v.note : undefined,
+              sheetSynced: Boolean(v.sheetSynced),
+              createdAtIso: String(v.createdAtIso ?? ''),
+            };
+          });
+          handlers.onOffHoursSummaries?.(summaries);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/offHoursSummaries`,
             { rethrow: false }
           );
         }

@@ -48,6 +48,13 @@
         "caregiverRequirePin": {
           "type": "boolean"
         },
+        "caregiverEarlyUnlockDateKey": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "caregiverEarlyUnlockIds": {
+          "type": "array"
+        },
         "googleSheetTitle": {
           "type": "string",
           "maxLength": 120
@@ -753,6 +760,268 @@
         "updatedAt"
       ]
     },
+    "OffHoursLog": {
+      "title": "OffHoursLog",
+      "description": "Real-time off-hours work/driving record verified by Manager/Creator PIN or remote 4-digit OTP (excludes base64 blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "personRole": {
+          "type": "string",
+          "enum": ["driver", "caregiver", "member", "other"],
+          "maxLength": 16
+        },
+        "personId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "startTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "startMs": {
+          "type": "number"
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "endMs": {
+          "type": "number"
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "maxLength": 16
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["admin_pin", "creator_pin", "admin_otp", "creator_otp"],
+          "maxLength": 20
+        },
+        "authOtpCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "authorizedByRole": {
+          "type": "string",
+          "enum": ["admin", "creator"],
+          "maxLength": 16
+        },
+        "verificationMethod": {
+          "type": "string",
+          "enum": ["pin", "camera"],
+          "maxLength": 16
+        },
+        "sheetSynced": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "personRole",
+        "personName",
+        "dateKey",
+        "startTime",
+        "startMs",
+        "status",
+        "reason",
+        "authMethod",
+        "authorizedByRole",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OffHoursOtp": {
+      "title": "OffHoursOtp",
+      "description": "Single-use random 4-digit remote authorization code issued by Manager or Creator for off-hours check-in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{4}$",
+          "maxLength": 4
+        },
+        "issuedByRole": {
+          "type": "string",
+          "enum": ["admin", "creator"],
+          "maxLength": 16
+        },
+        "createdAtMs": {
+          "type": "number"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "usedByName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "usedAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "issuedByRole",
+        "createdAtMs",
+        "expiresAtMs",
+        "used",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OffHoursDailySummary": {
+      "title": "OffHoursDailySummary",
+      "description": "Locked daily total off-hours summary per person and dateKey committed via สรุปเวลาเพื่อยึดค่า.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "personRole": {
+          "type": "string",
+          "enum": ["driver", "caregiver", "member", "other"],
+          "maxLength": 16
+        },
+        "personId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "sessionCount": {
+          "type": "number"
+        },
+        "sessionIds": {
+          "type": "array"
+        },
+        "totalMinutes": {
+          "type": "number"
+        },
+        "lockedTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "lockedAtMs": {
+          "type": "number"
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["admin_pin", "creator_pin", "admin_otp", "creator_otp"],
+          "maxLength": 20
+        },
+        "authOtpCode": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "authorizedByRole": {
+          "type": "string",
+          "enum": ["admin", "creator"],
+          "maxLength": 16
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sheetSynced": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "dateKey",
+        "personRole",
+        "personName",
+        "sessionCount",
+        "sessionIds",
+        "totalMinutes",
+        "lockedTime",
+        "lockedAtMs",
+        "authMethod",
+        "authorizedByRole",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized admin role document keyed by Firebase Auth UID.",
@@ -803,6 +1072,18 @@
     "/households/{householdId}/kidExtraRecords/{recordId}": {
       "schema": { "$ref": "#/entities/KidExtraRecord" },
       "description": "Real-time child extra reports (illness, lost items, purchases/receipts, sizes, health weight/height)."
+    },
+    "/households/{householdId}/offHoursLogs/{logId}": {
+      "schema": { "$ref": "#/entities/OffHoursLog" },
+      "description": "Real-time off-hours driving/work logs verified by Manager/Creator PIN or remote 4-digit OTP."
+    },
+    "/households/{householdId}/offHoursOtps/{otpId}": {
+      "schema": { "$ref": "#/entities/OffHoursOtp" },
+      "description": "Real-time remote 4-digit random codes generated by Manager or Creator."
+    },
+    "/households/{householdId}/offHoursSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/OffHoursDailySummary" },
+      "description": "Real-time locked daily off-hours totals per person and date."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

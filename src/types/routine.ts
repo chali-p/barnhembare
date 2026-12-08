@@ -153,6 +153,8 @@ export interface AppSettings {
   caregiverWeekendSchoolDay: boolean; // ถ้ามีเด็กไปโรงเรียนวันเสาร์-อาทิตย์ ย้ายกะ B -> กะ A
   caregiverRequirePin: boolean; // บังคับใส่ PIN 4 หลักก่อนกดเข้างานพี่เลี้ยง (ค่าเริ่มต้น true)
   caregiverLineNotifyEnabled: boolean; // ส่งแจ้งเตือน/ภาพถ่ายเข้า-ออกงานพี่เลี้ยงเข้า LINE OA
+  caregiverEarlyUnlockDateKey?: string; // YYYY-MM-DD ที่ผู้จัดการ/ผู้สร้างปลดล็อคให้เข้างานก่อนเวลาได้
+  caregiverEarlyUnlockIds?: string[]; // รายชื่อ ID พี่เลี้ยงที่ได้รับสิทธิ์เข้างานก่อนเวลาของวันนั้น
   googleSheetId: string; // Non-secret Google Spreadsheet ID created or linked by user
   googleSheetTitle: string; // Friendly title of the linked Google Spreadsheet
   googleSheetUrl: string; // Direct URL to open the linked Google Spreadsheet
@@ -302,6 +304,64 @@ export interface KidExtraRecord {
   createdAtIso: string;
 }
 
+export type OffHoursPersonRole = 'driver' | 'caregiver' | 'member' | 'other';
+
+export type OffHoursAuthMethod = 'admin_pin' | 'creator_pin' | 'admin_otp' | 'creator_otp';
+
+export interface OffHoursLog {
+  id: string;
+  personRole: OffHoursPersonRole;
+  personId?: string;
+  personName: string;
+  dateKey: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  startMs: number;
+  endTime?: string; // HH:MM
+  endMs?: number;
+  durationMinutes?: number;
+  status: 'active' | 'completed';
+  reason: string;
+  note?: string;
+  authMethod: OffHoursAuthMethod;
+  authOtpCode?: string; // Recorded only when verified via 1-time random 4-digit OTP
+  authorizedByRole: 'admin' | 'creator';
+  verificationMethod?: 'pin' | 'camera';
+  photoDataUrl?: string; // Local-only thumbnail (never stored in Firestore)
+  endPhotoDataUrl?: string; // Local-only thumbnail
+  sheetSynced?: boolean;
+  createdAtIso: string;
+}
+
+export interface OffHoursOtp {
+  id: string;
+  code: string; // 4-digit random code
+  issuedByRole: 'admin' | 'creator';
+  createdAtMs: number;
+  expiresAtMs: number;
+  used: boolean;
+  usedByName?: string;
+  usedAtMs?: number;
+}
+
+export interface OffHoursDailySummary {
+  id: string; // Deterministic per dateKey + person key (e.g. ohsum-2026-12-08-abc123)
+  dateKey: string; // YYYY-MM-DD
+  personRole: OffHoursPersonRole;
+  personId?: string;
+  personName: string;
+  sessionCount: number; // Number of completed rounds summarized
+  sessionIds: string[]; // IDs of included OffHoursLog entries
+  totalMinutes: number; // Locked total off-hours minutes for this day
+  lockedTime: string; // HH:MM when summary was locked
+  lockedAtMs: number;
+  authMethod: OffHoursAuthMethod;
+  authOtpCode?: string;
+  authorizedByRole: 'admin' | 'creator';
+  note?: string;
+  sheetSynced?: boolean;
+  createdAtIso: string;
+}
+
 export interface AppStateData {
   members: Member[];
   logs: CheckInLog[];
@@ -313,6 +373,9 @@ export interface AppStateData {
   caregiverLogs: CaregiverShiftLog[];
   caregiverLeaves: CaregiverLeaveRequest[];
   kidExtraRecords: KidExtraRecord[];
+  offHoursLogs: OffHoursLog[];
+  offHoursOtps: OffHoursOtp[];
+  offHoursSummaries: OffHoursDailySummary[];
   settings: AppSettings;
 }
 

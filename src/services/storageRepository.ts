@@ -171,6 +171,9 @@ class LocalStorageRoutineRepository implements RoutineRepository {
         caregiverLogs: Array.isArray(parsed.caregiverLogs) ? parsed.caregiverLogs : [],
         caregiverLeaves: Array.isArray(parsed.caregiverLeaves) ? parsed.caregiverLeaves : [],
         kidExtraRecords: Array.isArray(parsed.kidExtraRecords) ? parsed.kidExtraRecords : [],
+        offHoursLogs: Array.isArray(parsed.offHoursLogs) ? parsed.offHoursLogs : [],
+        offHoursOtps: Array.isArray(parsed.offHoursOtps) ? parsed.offHoursOtps : [],
+        offHoursSummaries: Array.isArray(parsed.offHoursSummaries) ? parsed.offHoursSummaries : [],
         settings: loadedSettings,
       };
     } catch {

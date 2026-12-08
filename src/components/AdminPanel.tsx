@@ -5,6 +5,8 @@ import {
   Camera,
   Check,
   Clock,
+  Copy,
+  Dices,
   Download,
   Edit3,
   FileBarChart2,
@@ -46,10 +48,14 @@ import {
   HolidaySubMode,
   KidExtraRecord,
   Member,
+  OffHoursDailySummary,
+  OffHoursLog,
+  OffHoursOtp,
   PhoneStatus,
   TeamId,
   VerificationMode,
 } from '../types/routine';
+import { formatTimeFromMs } from '../utils/caregiverSchedule';
 import { resizeImageFileToAvatarDataUrl } from '../services/internetTimeAndLine';
 import {
   BirthdayCelebrant,
@@ -81,6 +87,7 @@ import { AdminLineCameraTab } from './AdminLineCameraTab';
 import type { AdminAccountRole } from './AdminPinModal';
 import { BirthdayCakeSvg } from './BirthdayCakeSvg';
 import { MemberAvatar } from './MemberAvatar';
+import type { OffHoursSummaryLockPayload } from './OffHoursModal';
 
 interface AdminPanelProps {
   members: Member[];
@@ -118,6 +125,7 @@ interface AdminPanelProps {
   onUpdateFaq: (id: string, patch: Partial<FaqItem>) => void;
   onDeleteFaq: (id: string) => void;
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
+  onToggleCaregiverEarlyUnlock: (caregiverId: string, dateKey: string, unlocked: boolean) => void;
   onForceClockOutCaregiver: (logId: string) => void;
   onDeleteCaregiverLog: (logId: string) => void;
   onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
@@ -147,6 +155,17 @@ interface AdminPanelProps {
   onRequestSyncBoth: () => void;
   adminRole?: AdminAccountRole;
   deviceSwitcherSlot?: React.ReactNode;
+  offHoursLogs?: OffHoursLog[];
+  offHoursSummaries?: OffHoursDailySummary[];
+  offHoursOtps?: OffHoursOtp[];
+  internetTimeOffsetMs?: number;
+  onCreateOffHoursOtp?: (role: 'admin' | 'creator') => OffHoursOtp;
+  onDeleteOffHoursOtp?: (otpId: string) => void;
+  onCompleteOffHoursLog?: (logId: string, note?: string) => void;
+  onDeleteOffHoursLog?: (logId: string) => void;
+  onLockOffHoursSummary?: (payload: OffHoursSummaryLockPayload) => void;
+  onDeleteOffHoursSummary?: (summaryId: string) => void;
+  onOpenOffHours?: () => void;
 }
 
 type AdminTab = 'schedule' | 'caregivers' | 'permissions' | 'members' | 'line_camera' | 'faq' | 'reports';
@@ -211,6 +230,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateFaq,
   onDeleteFaq,
   onUpdateCaregiver,
+  onToggleCaregiverEarlyUnlock,
   onForceClockOutCaregiver,
   onDeleteCaregiverLog,
   onClearCaregiverLogs,
@@ -236,8 +256,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onRequestSyncBoth,
   adminRole = 'admin',
   deviceSwitcherSlot,
+  offHoursLogs = [],
+  offHoursSummaries = [],
+  offHoursOtps = [],
+  internetTimeOffsetMs = 0,
+  onCreateOffHoursOtp,
+  onDeleteOffHoursOtp,
+  onCompleteOffHoursLog,
+  onDeleteOffHoursLog,
+  onLockOffHoursSummary,
+  onDeleteOffHoursSummary,
+  onOpenOffHours,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('schedule');
+  const [otpQuickModalOpen, setOtpQuickModalOpen] = useState(false);
+  const [copiedQuickOtpId, setCopiedQuickOtpId] = useState<string | null>(null);
   const [addCustomActionOpen, setAddCustomActionOpen] = useState(false);
   const [confirmDeleteActionId, setConfirmDeleteActionId] = useState<string | null>(null);
   const [editingActionId, setEditingActionId] = useState<string | null>(null);
@@ -357,6 +390,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           caregiverLogs,
           caregiverLeaves,
           kidExtraRecords,
+          offHoursLogs,
+          offHoursSummaries,
+          offHoursOtps,
           settings,
         },
         clock.dateKey
@@ -404,6 +440,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       caregiverLogs,
       caregiverLeaves,
       kidExtraRecords,
+      offHoursLogs,
+      offHoursSummaries,
+      offHoursOtps,
       settings,
     };
     const nextState = applyParsedExcelImport(currentState, pendingExcelImport, excelImportMode);
@@ -431,6 +470,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           caregiverLogs,
           caregiverLeaves,
           kidExtraRecords,
+          offHoursLogs,
+          offHoursSummaries,
+          offHoursOtps,
           settings,
         },
         clock.dateKey
@@ -464,6 +506,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         caregiverLogs,
         caregiverLeaves,
         kidExtraRecords,
+        offHoursLogs,
+        offHoursSummaries,
+        offHoursOtps,
         settings,
       };
       const parsed = await parseActionButtonsExcelFile(file, currentState);
@@ -491,6 +536,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       caregiverLogs,
       caregiverLeaves,
       kidExtraRecords,
+      offHoursLogs,
+      offHoursSummaries,
+      offHoursOtps,
       settings,
     };
     const nextState = applyParsedActionButtonsBatch(
@@ -853,6 +901,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {deviceSwitcherSlot}
+
+            {onCreateOffHoursOtp && (
+              <button
+                type="button"
+                onClick={() => setOtpQuickModalOpen(true)}
+                className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-[#EEF2FF] hover:bg-[#E0E7FF] border border-[#A5B4FC] text-[#3730A3] font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                title="สุ่มเลข 4 ตัวให้คนขับรถหรือผู้ใช้งานนอกเวลางานทางไกล"
+              >
+                <Dices className="w-4 h-4 text-[#4338CA]" />
+                <span>เลขสุ่มนอกเวลางาน</span>
+              </button>
+            )}
 
             {birthdayCelebrants.length > 0 && (
               <button
@@ -3078,6 +3138,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             hasZeroLoginWebhook={hasZeroLoginWebhook}
             onUpdateSettings={onUpdateSettings}
             onUpdateCaregiver={onUpdateCaregiver}
+            onToggleCaregiverEarlyUnlock={onToggleCaregiverEarlyUnlock}
             onForceClockOut={onForceClockOutCaregiver}
             onDeleteCaregiverLog={onDeleteCaregiverLog}
             onClearCaregiverLogs={onClearCaregiverLogs}
@@ -3087,9 +3148,159 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onGoogleSignIn={onGoogleSignIn}
             onRequestCreateSheet={onRequestCreateSheet}
             onRequestSyncCaregivers={onRequestSyncCaregivers}
+            adminRole={adminRole === 'creator' ? 'creator' : 'admin'}
+            offHoursLogs={offHoursLogs}
+            offHoursSummaries={offHoursSummaries}
+            offHoursOtps={offHoursOtps}
+            internetTimeOffsetMs={internetTimeOffsetMs}
+            onCreateOffHoursOtp={onCreateOffHoursOtp}
+            onDeleteOffHoursOtp={onDeleteOffHoursOtp}
+            onCompleteOffHoursLog={onCompleteOffHoursLog}
+            onDeleteOffHoursLog={onDeleteOffHoursLog}
+            onLockOffHoursSummary={onLockOffHoursSummary}
+            onDeleteOffHoursSummary={onDeleteOffHoursSummary}
+            onOpenOffHours={onOpenOffHours}
           />
         )}
       </main>
+
+      {/* Quick 4-Digit Random OTP Modal (Available from any Admin tab) */}
+      {otpQuickModalOpen && onCreateOffHoursOtp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#4A2511]/55 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setOtpQuickModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white border-2 border-[#A5B4FC] rounded-3xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#EEF2FF] border-b border-[#C7D2FE] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-[#4338CA] text-white flex items-center justify-center shrink-0">
+                  <Dices className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display font-bold text-base text-[#312E81]">
+                    สุ่มเลข 4 ตัว นอกเวลางาน
+                  </h2>
+                  <p className="text-xs text-[#4338CA]">
+                    ออกโดย{adminRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ'} · ใช้ได้ 1 ครั้ง (15 นาที)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOtpQuickModalOpen(false)}
+                aria-label="ปิดหน้าต่างเลขสุ่ม"
+                className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#3730A3] hover:bg-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => onCreateOffHoursOtp(adminRole === 'creator' ? 'creator' : 'admin')}
+                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#4338CA] hover:bg-[#3730A3] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+              >
+                <Dices className="w-4 h-4" />
+                <span>สุ่มเลข 4 ตัวใหม่ทันที</span>
+              </button>
+
+              {offHoursOtps.length === 0 ? (
+                <p className="text-xs text-center text-[#7C4D33] py-4">
+                  กดปุ่มด้านบนเพื่อสุ่มเลข 4 ตัว แล้วคัดลอกส่งทาง LINE ให้คนขับรถหรือผู้ใช้งานที่อยู่ไกลกันได้เลยค่ะ
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {offHoursOtps.slice(0, 6).map((otp) => {
+                    const realNowMs = Date.now() + internetTimeOffsetMs;
+                    const isExpired = !otp.used && realNowMs > otp.expiresAtMs;
+                    const isActive = !otp.used && !isExpired;
+                    const minsLeft = Math.max(1, Math.ceil((otp.expiresAtMs - realNowMs) / 60000));
+                    return (
+                      <div
+                        key={otp.id}
+                        className={`rounded-2xl border-2 p-3 flex items-center justify-between gap-2 ${
+                          isActive
+                            ? 'bg-[#EEF2FF] border-[#A5B4FC]'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-75'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-xl tracking-widest text-[#312E81]">
+                              {otp.code}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-white border border-[#C7D2FE] text-[10px] font-semibold text-[#4338CA]">
+                              {otp.issuedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#475569] mt-0.5 tabular-nums">
+                            {otp.used
+                              ? `ใช้แล้วโดย ${otp.usedByName || 'ผู้ใช้งาน'}`
+                              : isExpired
+                              ? `หมดอายุแล้ว (${formatTimeFromMs(otp.expiresAtMs)} น.)`
+                              : `เหลือ ${minsLeft} นาที (ถึง ${formatTimeFromMs(otp.expiresAtMs)} น.)`}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isActive && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const issuer = otp.issuedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ';
+                                const text = `รหัสยืนยันนอกเวลางาน บ้านน้องหมี: ${otp.code} (ใช้ได้ 1 ครั้ง ถึงเวลา ${formatTimeFromMs(otp.expiresAtMs)} น. · ออกโดย${issuer})`;
+                                try {
+                                  await navigator.clipboard.writeText(text);
+                                } catch {
+                                  // Ignore clipboard errors
+                                }
+                                setCopiedQuickOtpId(otp.id);
+                                window.setTimeout(
+                                  () => setCopiedQuickOtpId((cur) => (cur === otp.id ? null : cur)),
+                                  2000
+                                );
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-xl bg-white hover:bg-[#E0E7FF] border border-[#A5B4FC] text-[#3730A3] text-[11px] font-display font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedQuickOtpId === otp.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-[#059669]" />
+                                  <span>คัดลอกแล้ว</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>คัดลอก</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onDeleteOffHoursOtp && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteOffHoursOtp(otp.id)}
+                              aria-label="ลบเลขสุ่ม 4 ตัว"
+                              className="min-h-[34px] min-w-[34px] rounded-xl bg-white hover:bg-[#FFE4E6] border border-[#FECDD3] text-[#BE123C] inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Lightbox Modal to view saved check-in photo in Admin */}
       {previewPhotoLog?.photoDataUrl && (

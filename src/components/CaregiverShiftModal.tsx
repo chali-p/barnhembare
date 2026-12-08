@@ -5,6 +5,7 @@ import {
   CalendarCheck2,
   CalendarDays,
   Camera,
+  Car,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Unlock,
   X,
   Zap,
 } from 'lucide-react';
@@ -45,15 +47,14 @@ import {
 import {
   CAREGIVER_PRE_OPEN_MINUTES,
   CAREGIVER_SHIFT_DURATION_HOURS,
-  CAREGIVER_SHIFT_DURATION_MS,
   CAREGIVER_SHIFTS,
+  computeCaregiverUnlockClockOutMs,
   evaluateCaregiverStatuses,
   formatCountdownHHMM,
   formatDurationThai,
   formatTimeFromMs,
   getEffectiveDaySchedule,
   getEffectiveTimestampMs,
-  getShiftWindowMsForDate,
   isSchoolHolidayForCaregivers,
   SHIFT_CODES_ORDER,
   WEEKLY_CAREGIVER_SCHEDULE,
@@ -113,6 +114,7 @@ interface CaregiverShiftModalProps {
     meta?: CaregiverAttendanceSubmissionMeta
   ) => Promise<CaregiverAttendanceSyncResult | void> | void;
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
+  onToggleCaregiverEarlyUnlock: (caregiverId: string, dateKey: string, unlocked: boolean) => void;
   onDeleteCaregiverLog: (logId: string) => void;
   onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
   onAddCaregiverLeave: (leave: CaregiverLeaveRequest) => void;
@@ -128,6 +130,8 @@ interface CaregiverShiftModalProps {
   onGoogleSignIn: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
+  activeOffHoursCount?: number;
+  onOpenOffHours?: () => void;
 }
 
 type ModalTab =
@@ -164,6 +168,12 @@ type ModalSubView =
       step: 'pick_caregiver' | 'verify_old' | 'enter_new' | 'confirm_new' | 'done';
       caregiver: Caregiver | null;
       newPinDraft: string;
+    }
+  | {
+      kind: 'unlock_early';
+      caregiver: Caregiver;
+      shiftCode: CaregiverShiftCode;
+      returnToQuickPin?: boolean;
     };
 
 function buildCaregiverAdapterMember(cg: Caregiver): Member {
@@ -215,6 +225,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   onClockIn,
   onClockOut,
   onUpdateCaregiver,
+  onToggleCaregiverEarlyUnlock,
   onDeleteCaregiverLog,
   onClearCaregiverLogs,
   onAddCaregiverLeave,
@@ -227,11 +238,12 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   onGoogleSignIn,
   onRequestCreateSheet,
   onRequestSyncCaregivers,
+  activeOffHoursCount = 0,
+  onOpenOffHours,
 }) => {
   const [activeTab, setActiveTab] = useState<ModalTab>('attendance');
   const [addActionOpenInHub, setAddActionOpenInHub] = useState(false);
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>(clock.dateKey);
-  const [selectedShifts, setSelectedShifts] = useState<Record<string, CaregiverShiftCode>>({});
   const [subView, setSubView] = useState<ModalSubView>({ kind: 'main' });
   const [pinValue, setPinValue] = useState('');
   const [pinError, setPinError] = useState('');
@@ -260,8 +272,15 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   const [confirmBulkClearMode, setConfirmBulkClearMode] = useState<'on_duty' | 'today' | 'all' | null>(null);
 
   const summary = useMemo(
-    () => evaluateCaregiverStatuses(caregivers, caregiverLogs, clock, settings),
-    [caregivers, caregiverLogs, clock, settings]
+    () =>
+      evaluateCaregiverStatuses(
+        caregivers,
+        caregiverLogs,
+        clock,
+        settings,
+        caregiverLeaves
+      ),
+    [caregivers, caregiverLogs, clock, settings, caregiverLeaves]
   );
 
   const pendingLeaveCount = useMemo(
@@ -297,11 +316,6 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setConfirmDeleteLogId(null);
       setConfirmBulkClearMode(null);
       setAddActionOpenInHub(false);
-      const initialMap: Record<string, CaregiverShiftCode> = {};
-      summary.statuses.forEach((st) => {
-        initialMap[st.caregiver.id] = st.scheduledShift ?? 'B';
-      });
-      setSelectedShifts(initialMap);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, clock.dateKey]);
@@ -362,7 +376,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     mode: 'pin' | 'camera',
     targetDateKey?: string
   ) => {
-    const resolvedDateKey = targetDateKey || selectedAttendanceDate || clock.dateKey;
+    const resolvedDateKey = targetDateKey || clock.dateKey;
+    const cgStatus = summary.statuses.find((s) => s.caregiver.id === caregiver.id);
+    if (!cgStatus || !cgStatus.clockInWindowOpen || cgStatus.authorizedShift !== shiftCode) {
+      return;
+    }
     setLastCompletedBanner(null);
     setPinValue('');
     setPinError('');
@@ -382,19 +400,28 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setSubView({ kind: 'camera_capture', action });
       return;
     }
-    void onClockIn(caregiver, shiftCode, isSwapShift, {
-      method: 'pin',
-      targetDateKey: resolvedDateKey,
+    void Promise.resolve(
+      onClockIn(caregiver, shiftCode, isSwapShift, {
+        method: 'pin',
+        targetDateKey: resolvedDateKey,
+      })
+    ).then((syncRes) => {
+      setLastSheetSyncResult(syncRes ?? null);
+      const clockOutAtText = formatTimeFromMs(
+        computeCaregiverUnlockClockOutMs(
+          getEffectiveTimestampMs(clock),
+          resolvedDateKey,
+          shiftCode,
+          Boolean(cgStatus?.isEarlyUnlockedToday)
+        )
+      );
+      setLastCompletedBanner(
+        `${caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
+      );
     });
-    const clockOutAtText = formatTimeFromMs(
-      getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
-    );
-    setLastCompletedBanner(
-      `${caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
-    );
   };
 
-  // Bear Calendar date-first PIN flow: tap date -> enter 4-digit PIN -> choose Camera or Submit!
+  // Bear Calendar date-first PIN flow: tap today -> enter 4-digit PIN -> choose Camera or Submit!
   const handleQuickPinIdentifyComplete = (code: string) => {
     if (subView.kind !== 'quick_pin_identify') return;
     const matched = caregivers.find((cg) => cg.pin === code);
@@ -405,12 +432,12 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       return;
     }
     const cgStatus = summary.statuses.find((s) => s.caregiver.id === matched.id);
-    const defaultShift = selectedShifts[matched.id] ?? cgStatus?.scheduledShift ?? 'B';
+    const defaultShift = cgStatus?.authorizedShift ?? 'B';
     setPinValue('');
     setPinError('');
     setSubView({
       kind: 'quick_pin_identify',
-      chosenDateKey: subView.chosenDateKey,
+      chosenDateKey: clock.dateKey,
       identifiedCaregiver: matched,
       shiftCode: defaultShift,
     });
@@ -458,8 +485,14 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           targetDateKey: action.targetDateKey,
         });
         setLastSheetSyncResult(syncRes ?? null);
+        const cgSt = summary.statuses.find((s) => s.caregiver.id === action.caregiver.id);
         const clockOutAtText = formatTimeFromMs(
-          getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
+          computeCaregiverUnlockClockOutMs(
+            getEffectiveTimestampMs(clock),
+            action.targetDateKey || clock.dateKey,
+            action.shiftCode,
+            Boolean(cgSt?.isEarlyUnlockedToday)
+          )
         );
         setLastCompletedBanner(
           `${action.caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[action.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
@@ -499,8 +532,14 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           }
         );
         setLastSheetSyncResult(syncRes ?? null);
+        const cgSt = summary.statuses.find((s) => s.caregiver.id === action.caregiver.id);
         const fallbackClockOutText = `${formatTimeFromMs(
-          getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
+          computeCaregiverUnlockClockOutMs(
+            getEffectiveTimestampMs(clock),
+            action.targetDateKey || clock.dateKey,
+            action.shiftCode,
+            Boolean(cgSt?.isEarlyUnlockedToday)
+          )
         )} น.`;
         setLastCompletedBanner(
           `${action.caregiver.nickname} ถ่ายภาพเข้างาน${CAREGIVER_SHIFTS[action.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutTimeText || fallbackClockOutText}`
@@ -574,6 +613,32 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     }
   };
 
+  const handleEarlyUnlockPinComplete = (code: string) => {
+    if (subView.kind !== 'unlock_early') return;
+    if (isAdminOrCreatorPin(code, settings.adminPin)) {
+      onToggleCaregiverEarlyUnlock(subView.caregiver.id, clock.dateKey, true);
+      setPinValue('');
+      setPinError('');
+      setLastCompletedBanner(
+        `ปลดล็อคเข้างานก่อนเวลาให้ ${subView.caregiver.nickname} เรียบร้อยแล้ว สามารถกดเข้างานได้ทันทีค่ะ (นับทำงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.)`
+      );
+      if (subView.returnToQuickPin) {
+        setSubView({
+          kind: 'quick_pin_identify',
+          chosenDateKey: clock.dateKey,
+          identifiedCaregiver: subView.caregiver,
+          shiftCode: subView.shiftCode,
+        });
+      } else {
+        setSubView({ kind: 'main' });
+      }
+    } else {
+      setPinError('รหัส PIN ผู้จัดการ หรือ ผู้สร้าง ไม่ถูกต้อง ลองใหม่อีกครั้งนะคะ');
+      setPinShakeKey((k) => k + 1);
+      setPinValue('');
+    }
+  };
+
   const resetToMainView = () => {
     setSubView({ kind: 'main' });
     setPinValue('');
@@ -623,6 +688,22 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {subView.kind === 'main' && onOpenOffHours && (
+              <button
+                type="button"
+                onClick={onOpenOffHours}
+                className="min-h-[40px] px-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Car className="w-3.5 h-3.5 shrink-0" />
+                <span>นอกเวลางาน</span>
+                {activeOffHoursCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-white/25 text-white text-[10px] font-bold">
+                    {activeOffHoursCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {subView.kind === 'main' && (
               <button
                 type="button"
@@ -692,9 +773,10 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
               (() => {
                 const cg = subView.identifiedCaregiver!;
                 const cgStatus = summary.statuses.find((s) => s.caregiver.id === cg.id);
-                const chosenShift = subView.shiftCode;
-                const chosenShiftDef = CAREGIVER_SHIFTS[chosenShift];
-                const isSwap = cgStatus?.scheduledShift !== chosenShift;
+                const authorizedShift = cgStatus?.authorizedShift ?? null;
+                const authorizedDef = authorizedShift ? CAREGIVER_SHIFTS[authorizedShift] : null;
+                const isReplacement = Boolean(cgStatus?.replacementShift && !cgStatus?.scheduledShift);
+                const completedToday = cgStatus?.completedLogsToday[0] ?? null;
 
                 return (
                   <div className="max-w-md mx-auto space-y-5">
@@ -707,7 +789,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                           ยืนยันตัวตนสำเร็จ: {cg.nickname} ({cg.englishName})
                         </div>
                         <div className="text-xs text-[#7C4D33] tabular-nums">
-                          วันที่ลงเวลา: <strong>{formatThaiShortDate(subView.chosenDateKey)}</strong>
+                          วันที่ลงเวลา: <strong>{formatThaiShortDate(clock.dateKey)}</strong> (เข้า–ออกวันละ 1 ครั้ง · 8 ชม.)
                         </div>
                       </div>
                     </div>
@@ -764,81 +846,136 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                           </p>
                         )}
                       </div>
+                    ) : completedToday ? (
+                      <div className="rounded-3xl bg-[#ECFDF5] border-2 border-[#34D399] p-4 space-y-2 text-center">
+                        <div className="inline-flex items-center gap-1.5 text-sm font-display font-bold text-[#047857]">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>ลงเวลาเข้า–ออกงานวันนี้ครบ 1 ครั้งแล้ว</span>
+                        </div>
+                        <p className="text-xs text-[#065F46] tabular-nums">
+                          {CAREGIVER_SHIFTS[completedToday.shiftCode].label} · เข้า {completedToday.clockInTime} – ออก{' '}
+                          {completedToday.clockOutTime} น. (
+                          {formatDurationThai((completedToday.workedMinutes ?? 480) * 60000)})
+                        </p>
+                      </div>
+                    ) : cgStatus?.activeLeaveToday ? (
+                      <div className="rounded-3xl bg-[#EFF6FF] border-2 border-[#93C5FD] p-4 space-y-1.5 text-center">
+                        <p className="text-sm font-display font-bold text-[#1D4ED8]">
+                          วันนี้ได้รับอนุมัติลางานแล้ว ({getLeaveTypeLabel(cgStatus.activeLeaveToday.leaveType)})
+                        </p>
+                        <p className="text-xs text-[#1E40AF]">
+                          งดลงเวลาเข้างานตามตารางงานในวันลาค่ะ
+                        </p>
+                      </div>
+                    ) : !authorizedShift || !authorizedDef ? (
+                      <div className="rounded-3xl bg-[#F8FAFC] border-2 border-[#CBD5E1] p-4 space-y-1.5 text-center">
+                        <p className="text-sm font-display font-bold text-[#475569]">
+                          วันนี้เป็นวันหยุดประจำสัปดาห์ตามตารางงาน
+                        </p>
+                        <p className="text-xs text-[#64748B]">
+                          พนักงานลงเวลาเข้า–ออกงานได้เฉพาะวันที่มีตารางกะทำงานของตนเองค่ะ
+                        </p>
+                      </div>
                     ) : (
                       <div className="space-y-4">
-                        <div className="space-y-1.5">
-                          <span className="text-xs font-display font-bold text-[#4A2511]">
-                            เลือกกะทำงาน:
-                          </span>
-                          <div className="grid grid-cols-4 gap-2">
-                            {SHIFT_CODES_ORDER.map((code) => (
+                        <div className="rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] p-3.5 space-y-1">
+                          <div className="text-xs font-display font-bold text-[#4A2511]">
+                            ตารางงานวันนี้: {authorizedDef.label} ({authorizedDef.timeRange})
+                          </div>
+                          <div className="text-xs text-[#7C4D33]">
+                            {isReplacement && cgStatus?.replacingNickname
+                              ? `เข้าแทนกะของ ${cgStatus.replacingNickname} · ทำงานวันละ 8 ชั่วโมง`
+                              : 'ตรงตามตารางกะประจำสัปดาห์ · วันละ 8 ชั่วโมง (เข้า–ออกวันละ 1 ครั้ง)'}
+                          </div>
+                        </div>
+
+                        {cgStatus?.clockInBeforeOpen ? (
+                          <div className="space-y-2.5">
+                            <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 text-center text-xs font-semibold text-[#92400E] tabular-nums">
+                              ยังไม่ถึงเวลาเข้ากะ · เปิดกดเข้างานเวลา {cgStatus.clockInOpensAtLabel} น. (ก่อนเข้ากะ{' '}
+                              {CAREGIVER_PRE_OPEN_MINUTES} นาที)
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPinValue('');
+                                setPinError('');
+                                setSubView({
+                                  kind: 'unlock_early',
+                                  caregiver: cg,
+                                  shiftCode: authorizedShift,
+                                  returnToQuickPin: true,
+                                });
+                              }}
+                              className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                            >
+                              <Unlock className="w-4 h-4 shrink-0" />
+                              <span>ปลดล็อคเข้างานก่อนเวลา (ผู้จัดการ / ผู้สร้าง)</span>
+                            </button>
+                          </div>
+                        ) : cgStatus?.clockInAfterEnd ? (
+                          <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] p-3.5 text-center text-xs font-semibold text-[#BE123C] tabular-nums">
+                            หมดเวลาลงเวลาเข้า{authorizedDef.label} ของวันนี้แล้ว ({authorizedDef.timeRange})
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {cgStatus?.isEarlyUnlockedToday && (
+                              <div className="rounded-xl bg-[#F5F3FF] border border-[#C4B5FD] px-3 py-2 text-center text-xs font-semibold text-[#6D28D9] inline-flex w-full items-center justify-center gap-1.5">
+                                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                                <span>ปลดล็อคเข้างานก่อนเวลาแล้ว (นับทำงานครบ 8 ชม.)</span>
+                              </div>
+                            )}
+                            <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
                               <button
-                                key={code}
                                 type="button"
                                 onClick={() =>
-                                  setSubView({ ...subView, shiftCode: code })
+                                  setSubView({
+                                    kind: 'camera_capture',
+                                    action: {
+                                      type: 'clock_in',
+                                      mode: 'camera',
+                                      caregiver: cg,
+                                      shiftCode: authorizedShift,
+                                      isSwapShift: isReplacement,
+                                      targetDateKey: clock.dateKey,
+                                    },
+                                  })
                                 }
-                                className={`min-h-[42px] px-2 py-1.5 rounded-xl text-xs font-display font-bold border transition-colors cursor-pointer ${
-                                  chosenShift === code
-                                    ? 'bg-[#4A2511] text-white border-[#4A2511]'
-                                    : 'bg-[#FFFBEB] text-[#7C4D33] border-[#FDE68A] hover:bg-[#FEF3C7]'
-                                }`}
+                                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
                               >
-                                กะ {code}
-                                {cgStatus?.scheduledShift === code ? ' *' : ''}
+                                <Camera className="w-4 h-4 shrink-0" />
+                                <span>ถ่ายรูปเข้างาน</span>
                               </button>
-                            ))}
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const syncRes = await onClockIn(cg, authorizedShift, isReplacement, {
+                                    method: 'pin',
+                                    targetDateKey: clock.dateKey,
+                                  });
+                                  setLastSheetSyncResult(syncRes ?? null);
+                                  const clockOutAtText = formatTimeFromMs(
+                                    computeCaregiverUnlockClockOutMs(
+                                      getEffectiveTimestampMs(clock),
+                                      clock.dateKey,
+                                      authorizedShift,
+                                      Boolean(cgStatus?.isEarlyUnlockedToday)
+                                    )
+                                  );
+                                  setLastCompletedBanner(
+                                    `${cg.nickname} เข้างาน${authorizedDef.label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
+                                  );
+                                  setSubView({ kind: 'main' });
+                                }}
+                                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <Send className="w-4 h-4 shrink-0" />
+                                <span>กดส่งเข้างานเลย</span>
+                              </button>
+                            </div>
                           </div>
-                          <p className="text-xs text-[#7C4D33] tabular-nums">
-                            {chosenShiftDef.label}: {chosenShiftDef.timeRange}
-                            {isSwap ? ' (แลกกะ / เข้าแทน)' : ' (ตรงตามตาราง)'}
-                          </p>
-                        </div>
-
-                        <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSubView({
-                                kind: 'camera_capture',
-                                action: {
-                                  type: 'clock_in',
-                                  mode: 'camera',
-                                  caregiver: cg,
-                                  shiftCode: chosenShift,
-                                  isSwapShift: isSwap,
-                                  targetDateKey: subView.chosenDateKey,
-                                },
-                              })
-                            }
-                            className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Camera className="w-4 h-4 shrink-0" />
-                            <span>ถ่ายรูปเข้างาน</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const syncRes = await onClockIn(cg, chosenShift, isSwap, {
-                                method: 'pin',
-                                targetDateKey: subView.chosenDateKey,
-                              });
-                              setLastSheetSyncResult(syncRes ?? null);
-                              const clockOutAtText = formatTimeFromMs(
-                                getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
-                              );
-                              setLastCompletedBanner(
-                                `${cg.nickname} เข้างาน${chosenShiftDef.label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
-                              );
-                              setSubView({ kind: 'main' });
-                            }}
-                            className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Send className="w-4 h-4 shrink-0" />
-                            <span>กดส่งเข้างานเลย</span>
-                          </button>
-                        </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -949,8 +1086,14 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                         }
                       );
                       setLastSheetSyncResult(syncRes ?? null);
+                      const cgSt = summary.statuses.find((s) => s.caregiver.id === act.caregiver.id);
                       const clockOutAtText = formatTimeFromMs(
-                        getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
+                        computeCaregiverUnlockClockOutMs(
+                          getEffectiveTimestampMs(clock),
+                          act.targetDateKey || clock.dateKey,
+                          act.shiftCode,
+                          Boolean(cgSt?.isEarlyUnlockedToday)
+                        )
                       );
                       setLastCompletedBanner(
                         `${act.caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[act.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
@@ -967,6 +1110,38 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
             </div>
           );
         })()}
+
+        {/* SUB-VIEW 2.5: Admin / Creator PIN Verification to Unlock Early Clock-In */}
+        {subView.kind === 'unlock_early' && (
+          <div className="p-5 @tablet:p-7 overflow-y-auto">
+            <div className="max-w-sm mx-auto space-y-5 text-center">
+              <div className="space-y-1.5">
+                <div className="w-12 h-12 rounded-2xl bg-[#F5F3FF] border border-[#C4B5FD] text-[#7C3AED] flex items-center justify-center mx-auto">
+                  <Unlock className="w-6 h-6" />
+                </div>
+                <h3 className="font-display font-bold text-lg text-[#4A2511]">
+                  ปลดล็อคเข้างานก่อนเวลาให้ {subView.caregiver.nickname}
+                </h3>
+                <p className="text-xs text-[#7C4D33] leading-relaxed">
+                  {CAREGIVER_SHIFTS[subView.shiftCode].label} ({CAREGIVER_SHIFTS[subView.shiftCode].timeRange}) · กรอกรหัส PIN 4 หลักของ <strong>ผู้จัดการ หรือ ผู้สร้าง</strong> เพื่อเปิดปุ่มเข้างานให้กดก่อนเวลาได้ทันที (นับครบ 8 ชม. จากเวลาเข้างานจริง)
+                </p>
+              </div>
+
+              <PinPad
+                value={pinValue}
+                shakeKey={pinShakeKey}
+                onChange={(next) => {
+                  setPinValue(next);
+                  setPinError('');
+                  if (next.length === 4) {
+                    handleEarlyUnlockPinComplete(next);
+                  }
+                }}
+                errorMessage={pinError}
+              />
+            </div>
+          </div>
+        )}
 
         {/* SUB-VIEW 3: Caregiver Self-Service Change PIN */}
         {subView.kind === 'change_pin' && (
@@ -1343,30 +1518,45 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                             );
                           })}
                         </div>
+                      ) : selectedAttendanceDate !== clock.dateKey ? (
+                        <p className="text-xs text-[#92400E]">
+                          กำลังดูปฏิทินวันที่อื่น · การกดเข้า–ออกงานเปิดเฉพาะวันปัจจุบันตามตารางงาน
+                        </p>
                       ) : (
                         <p className="text-xs text-[#7C4D33]">
-                          กดใส่รหัส PIN 4 หลักเพื่อไปหน้าถ่ายรูปเข้างานทันที หรือเลือกชื่อพี่เลี้ยงด้านล่าง
+                          กดใส่รหัส PIN 4 หลักเพื่อไปหน้าเข้า–ออกงานตามตารางกะของตนเอง (วันละ 1 ครั้ง · 8 ชม.)
                         </p>
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPinValue('');
-                        setPinError('');
-                        setSubView({
-                          kind: 'quick_pin_identify',
-                          chosenDateKey: selectedAttendanceDate,
-                          identifiedCaregiver: null,
-                          shiftCode: 'B',
-                        });
-                      }}
-                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shrink-0 shadow-xs"
-                    >
-                      <KeyRound className="w-4 h-4 shrink-0" />
-                      <span>ใส่รหัสผ่าน (PIN) เข้างาน</span>
-                    </button>
+                    {selectedAttendanceDate === clock.dateKey ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinValue('');
+                          setPinError('');
+                          setSubView({
+                            kind: 'quick_pin_identify',
+                            chosenDateKey: clock.dateKey,
+                            identifiedCaregiver: null,
+                            shiftCode: 'B',
+                          });
+                        }}
+                        className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shrink-0 shadow-xs"
+                      >
+                        <KeyRound className="w-4 h-4 shrink-0" />
+                        <span>ใส่รหัสผ่าน (PIN) เข้างาน</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAttendanceDate(clock.dateKey)}
+                        className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#4A2511] hover:bg-[#3A1B0C] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shrink-0 shadow-xs"
+                      >
+                        <Clock className="w-4 h-4 shrink-0" />
+                        <span>กลับไปลงเวลาวันนี้</span>
+                      </button>
+                    )}
                   </div>
 
                   {summary.daySchedule.adjustmentNote && (
@@ -1379,7 +1569,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   {/* Quick Name Picker Label */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C4D33]">
                     <span className="font-display font-bold text-[#4A2511]">
-                      หรือเลือกชื่อพี่เลี้ยงแล้วกดส่ง / ถ่ายรูปเข้างาน (เปิดก่อนเข้ากะ {CAREGIVER_PRE_OPEN_MINUTES} นาที · ครบ 8 ชม. ออกงานได้)
+                      ลงเวลาเข้า–ออกงานได้วันละ 1 ครั้ง · กะละ 8 ชั่วโมง ตามตารางงาน (เปิดก่อนเข้ากะ{' '}
+                      {CAREGIVER_PRE_OPEN_MINUTES} นาที)
                     </span>
                   </div>
 
@@ -1387,18 +1578,14 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3.5">
                     {summary.statuses.map((st) => {
                       const cg = st.caregiver;
-                      const chosenShift = selectedShifts[cg.id] ?? st.scheduledShift ?? 'B';
-                      const chosenShiftDef = CAREGIVER_SHIFTS[chosenShift];
-                      const isSwap = st.scheduledShift !== chosenShift;
-                      const chosenWin = getShiftWindowMsForDate(clock.dateKey, chosenShift);
-                      const isChosenShiftOpen = summary.effectiveNowMs >= chosenWin.openAtMs;
-                      const chosenOpenAtLabel = formatTimeFromMs(chosenWin.openAtMs);
-                      const msUntilChosenOpen = Math.max(
-                        0,
-                        chosenWin.openAtMs - summary.effectiveNowMs
-                      );
+                      const authorizedShift = st.authorizedShift;
+                      const authorizedDef = authorizedShift
+                        ? CAREGIVER_SHIFTS[authorizedShift]
+                        : null;
+                      const isReplacement = Boolean(st.replacementShift && !st.scheduledShift);
+                      const completedToday = st.completedLogsToday[0] ?? null;
 
-                      // Case 1: Currently ON DUTY
+                      // Case 1: Currently ON DUTY (1st half of today's single shift)
                       if (st.activeLog) {
                         const activeDef = CAREGIVER_SHIFTS[st.activeLog.shiftCode];
                         return (
@@ -1475,7 +1662,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                               </div>
                             </div>
 
-                            {/* Clock-Out buttons ONLY appear once 8 hours have elapsed */}
+                            {/* Clock-Out buttons ONLY appear once 8 hours + scheduled end have elapsed */}
                             {st.canClockOut ? (
                               <div className="grid grid-cols-2 gap-2">
                                 <button
@@ -1521,9 +1708,132 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                         );
                       }
 
-                      // Case 2: NOT Currently On Duty — Ready to Clock In
-                      const completedToday = st.completedLogsToday[0] ?? null;
+                      // Case 2: Already completed today's 1x clock-in & clock-out
+                      if (completedToday) {
+                        const doneDef = CAREGIVER_SHIFTS[completedToday.shiftCode];
+                        return (
+                          <div
+                            key={cg.id}
+                            className="rounded-2xl bg-[#ECFDF5] border-2 border-[#6EE7B7] p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-11 h-11 rounded-2xl bg-white border border-[#A7F3D0] flex items-center justify-center text-xl shrink-0">
+                                  {cg.emoji}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-display font-bold text-base text-[#4A2511] flex items-center gap-1.5">
+                                    <span>{cg.nickname}</span>
+                                    <span className="text-xs font-normal text-[#7C4D33]">
+                                      ({cg.englishName})
+                                    </span>
+                                  </div>
+                                  <div className="text-xs font-bold text-[#047857] inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>ลงเวลาเข้า–ออกงานวันนี้ครบ 1 ครั้งแล้ว</span>
+                                  </div>
+                                </div>
+                              </div>
 
+                              <div className="rounded-xl bg-white/90 border border-[#A7F3D0] px-3 py-2 text-xs text-[#065F46] space-y-0.5 tabular-nums">
+                                <div>
+                                  {doneDef.label} ({doneDef.timeRange}) · เข้า {completedToday.clockInTime} – ออก{' '}
+                                  {completedToday.clockOutTime} น.
+                                </div>
+                                <div className="font-semibold">
+                                  รวมทำงาน {formatDurationThai((completedToday.workedMinutes ?? 480) * 60000)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="w-full min-h-[40px] px-3 py-2 rounded-2xl bg-white/80 border border-[#A7F3D0] text-[#047857] text-xs font-semibold flex items-center justify-center gap-1.5 text-center">
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                              <span>บันทึกครบโควต้า 1 ครั้ง/วัน (วันละ 8 ชม.)</span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // Case 3: Approved / Admin-recorded leave today
+                      if (st.activeLeaveToday) {
+                        return (
+                          <div
+                            key={cg.id}
+                            className="rounded-2xl bg-[#EFF6FF] border-2 border-[#BFDBFE] p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-11 h-11 rounded-2xl bg-white border border-[#BFDBFE] flex items-center justify-center text-xl shrink-0">
+                                  {cg.emoji}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-display font-bold text-base text-[#4A2511] flex items-center gap-1.5">
+                                    <span>{cg.nickname}</span>
+                                    <span className="text-xs font-normal text-[#7C4D33]">
+                                      ({cg.englishName})
+                                    </span>
+                                  </div>
+                                  <div className="text-xs font-semibold text-[#1D4ED8]">
+                                    ลางานวันนี้ ({getLeaveTypeLabel(st.activeLeaveToday.leaveType)})
+                                  </div>
+                                </div>
+                              </div>
+                              {st.activeLeaveToday.replacementCaregiverName && (
+                                <p className="text-xs text-[#1E40AF]">
+                                  ผู้เข้าเวรแทน: <strong>{st.activeLeaveToday.replacementCaregiverName}</strong>
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-white/85 border border-[#BFDBFE] text-[#1D4ED8] text-xs font-medium flex items-center justify-center gap-1.5 text-center">
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                              <span>ได้รับอนุมัติลางานแล้ว — งดลงเวลาเข้างานวันนี้</span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // Case 4: Weekly Day Off (no scheduled shift & not assigned as replacement)
+                      if (!authorizedShift || !authorizedDef) {
+                        return (
+                          <div
+                            key={cg.id}
+                            className="rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] p-4 flex flex-col justify-between gap-3"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-11 h-11 rounded-2xl bg-white border border-[#E2E8F0] flex items-center justify-center text-xl shrink-0">
+                                  {cg.emoji}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="font-display font-bold text-base text-[#4A2511] flex items-center gap-1.5">
+                                    <span>{cg.nickname}</span>
+                                    <span className="text-xs font-normal text-[#7C4D33]">
+                                      ({cg.englishName})
+                                    </span>
+                                  </div>
+                                  <div className="text-xs font-semibold text-[#9F1239]">
+                                    วันหยุดประจำสัปดาห์ตามตารางงาน
+                                  </div>
+                                </div>
+                              </div>
+                              {st.isNightWatchTonight && (
+                                <p className="text-xs text-[#B45309] font-semibold inline-flex items-center gap-1">
+                                  <Moon className="w-3.5 h-3.5" />
+                                  เวรไนท์วอชคืนนี้
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-white border border-[#E2E8F0] text-[#64748B] text-xs font-medium flex items-center justify-center gap-1.5 text-center">
+                              <Lock className="w-3.5 h-3.5 shrink-0" />
+                              <span>วันหยุดตามตาราง — ไม่เปิดให้กดเข้างาน</span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // Case 5: Scheduled / Assigned Replacement Today — Strictly Follows Schedule
                       return (
                         <div
                           key={cg.id}
@@ -1543,108 +1853,110 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                     </span>
                                   </div>
                                   <div className="text-xs text-[#7C4D33]">
-                                    {st.scheduledShift ? (
-                                      <span>
-                                        ตารางวันนี้:{' '}
-                                        <strong className="text-[#B45309]">
-                                          {CAREGIVER_SHIFTS[st.scheduledShift].label} (
-                                          {CAREGIVER_SHIFTS[st.scheduledShift].timeRange})
-                                        </strong>
-                                      </span>
-                                    ) : (
-                                      <span className="text-[#9F1239] font-medium">
-                                        วันหยุดประจำสัปดาห์ (สามารถกดเข้างานกรณีแลกกะได้)
-                                      </span>
-                                    )}
+                                    <span>
+                                      {isReplacement && st.replacingNickname
+                                        ? `เข้าแทนกะ (${st.replacingNickname}): `
+                                        : 'ตารางวันนี้: '}
+                                      <strong className="text-[#B45309]">
+                                        {authorizedDef.label} ({authorizedDef.timeRange})
+                                      </strong>
+                                    </span>
                                   </div>
                                 </div>
                               </div>
                             </div>
 
-                            <div className="text-xs text-[#7C4D33] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                              {st.isNightWatchTonight && (
-                                <span className="text-[#B45309] font-semibold inline-flex items-center gap-1">
-                                  <Moon className="w-3.5 h-3.5" />
-                                  เวรไนท์วอชคืนนี้
-                                </span>
-                              )}
-                              {completedToday && (
-                                <span className="text-[#047857] font-medium inline-flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  ออกงานแล้ววันนี้ ({completedToday.clockInTime}–
-                                  {completedToday.clockOutTime} น.)
-                                </span>
-                              )}
-                              {!isChosenShiftOpen && (
-                                <span className="text-[#92400E]">
-                                  เปิดเข้า{chosenShiftDef.label} เวลา {chosenOpenAtLabel} น. (ก่อนเข้ากะ{' '}
-                                  {CAREGIVER_PRE_OPEN_MINUTES} นาที)
-                                </span>
-                              )}
+                            <div className="rounded-xl bg-[#FFFBEB]/80 border border-[#FDE68A] px-3 py-2 text-xs text-[#5C321A] flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
+                              <span className="font-semibold text-[#4A2511]">
+                                กะตามตาราง: {authorizedDef.label} · 8 ชั่วโมง
+                              </span>
+                              <span>กดเข้า–ออกได้ 1 ครั้ง/วัน</span>
                             </div>
 
-                            {/* Shift Selector */}
-                            <div className="space-y-1">
-                              <span className="text-[11px] font-medium text-[#7C4D33]">
-                                เลือกกะที่จะเข้างาน:
-                              </span>
-                              <div className="grid grid-cols-4 gap-1.5">
-                                {SHIFT_CODES_ORDER.map((code) => {
-                                  const isSelected = chosenShift === code;
-                                  const isScheduled = st.scheduledShift === code;
-                                  return (
-                                    <button
-                                      key={code}
-                                      type="button"
-                                      onClick={() =>
-                                        setSelectedShifts((prev) => ({ ...prev, [cg.id]: code }))
-                                      }
-                                      className={`min-h-[38px] px-1.5 py-1 rounded-xl text-xs font-display font-semibold transition-colors cursor-pointer border ${
-                                        isSelected
-                                          ? 'bg-[#4A2511] text-white border-[#4A2511]'
-                                          : 'bg-[#FFFBEB] text-[#7C4D33] border-[#FDE68A] hover:bg-[#FEF3C7]'
-                                      }`}
-                                    >
-                                      กะ {code}
-                                      {isScheduled ? ' *' : ''}
-                                    </button>
-                                  );
-                                })}
+                            {st.isNightWatchTonight && (
+                              <div className="text-xs text-[#B45309] font-semibold inline-flex items-center gap-1">
+                                <Moon className="w-3.5 h-3.5" />
+                                เวรไนท์วอชคืนนี้
                               </div>
-                              <p className="text-[11px] text-[#7C4D33] tabular-nums">
-                                {chosenShiftDef.label}: {chosenShiftDef.timeRange}
-                                {isSwap ? ' · โหมดแลกกะ / เข้าแทน' : ' · ตรงตามตารางวันนี้'}
-                              </p>
-                            </div>
+                            )}
                           </div>
 
-                          {/* Clock-In Buttons: Opens 15 minutes before the selected shift starts */}
-                          {!isChosenShiftOpen ? (
-                            <div className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] text-xs font-medium text-center flex items-center justify-center gap-1.5 tabular-nums">
-                              <Clock className="w-4 h-4 shrink-0 text-[#D97706]" />
+                          {/* Clock-In Buttons: Strictly within [openAtMs, endMs] of the scheduled shift, unless unlocked early by Admin/Creator */}
+                          {st.clockInBeforeOpen ? (
+                            <div className="space-y-2">
+                              <div className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] text-xs font-medium text-center flex items-center justify-center gap-1.5 tabular-nums">
+                                <Clock className="w-4 h-4 shrink-0 text-[#D97706]" />
+                                <span>
+                                  เปิดกดเข้างานเวลา {st.clockInOpensAtLabel} น. (ก่อนเข้ากะ{' '}
+                                  {CAREGIVER_PRE_OPEN_MINUTES} นาที)
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPinValue('');
+                                  setPinError('');
+                                  setSubView({
+                                    kind: 'unlock_early',
+                                    caregiver: cg,
+                                    shiftCode: authorizedShift,
+                                  });
+                                }}
+                                className="w-full min-h-[40px] px-3 py-2 rounded-2xl bg-[#F5F3FF] hover:bg-[#EDE9FE] border border-[#C4B5FD] text-[#6D28D9] font-display font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                                <span>ปลดล็อคเข้างานก่อนเวลา (ผู้จัดการ / ผู้สร้าง)</span>
+                              </button>
+                            </div>
+                          ) : st.clockInAfterEnd ? (
+                            <div className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs font-medium text-center flex items-center justify-center gap-1.5 tabular-nums">
+                              <Lock className="w-4 h-4 shrink-0" />
                               <span>
-                                เปิดกดเข้างานเวลา {chosenOpenAtLabel} น. (อีก{' '}
-                                {formatCountdownHHMM(msUntilChosenOpen)} ชม. · ก่อนเข้ากะ 15 นาที)
+                                หมดเวลาเข้า{authorizedDef.label} ของวันนี้แล้ว ({authorizedDef.timeRange})
                               </span>
                             </div>
                           ) : (
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => triggerClockIn(cg, chosenShift, isSwap, 'pin')}
-                                className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
-                              >
-                                <LogIn className="w-4 h-4 shrink-0" />
-                                <span>เข้างาน (PIN)</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => triggerClockIn(cg, chosenShift, isSwap, 'camera')}
-                                className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
-                              >
-                                <Camera className="w-4 h-4 shrink-0" />
-                                <span>กล้องเข้างาน</span>
-                              </button>
+                            <div className="space-y-2">
+                              {st.isEarlyUnlockedToday && (
+                                <div className="rounded-xl bg-[#F5F3FF] border border-[#C4B5FD] px-3 py-1.5 text-[11px] font-semibold text-[#6D28D9] flex items-center justify-center gap-1.5">
+                                  <Unlock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>ปลดล็อคเข้างานก่อนเวลาแล้ว (นับทำงานครบ 8 ชม.)</span>
+                                </div>
+                              )}
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    triggerClockIn(
+                                      cg,
+                                      authorizedShift,
+                                      isReplacement,
+                                      'pin',
+                                      clock.dateKey
+                                    )
+                                  }
+                                  className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
+                                >
+                                  <LogIn className="w-4 h-4 shrink-0" />
+                                  <span>เข้างาน (PIN)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    triggerClockIn(
+                                      cg,
+                                      authorizedShift,
+                                      isReplacement,
+                                      'camera',
+                                      clock.dateKey
+                                    )
+                                  }
+                                  className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
+                                >
+                                  <Camera className="w-4 h-4 shrink-0" />
+                                  <span>กล้องเข้างาน</span>
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -2115,6 +2427,87 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                       {adminSubSection === 'clear_logs' && (
                         <>
 
+                      {/* Section 0: Early Clock-In Unlock Control inside Caregiver Hub Admin */}
+                      {(() => {
+                        const earlyCandidates = summary.statuses.filter(
+                          (st) =>
+                            !st.activeLog &&
+                            !st.hasCompletedToday &&
+                            !st.activeLeaveToday &&
+                            Boolean(st.authorizedShift) &&
+                            !st.clockInAfterEnd &&
+                            (st.clockInBeforeOpen || st.isEarlyUnlockedToday)
+                        );
+                        if (earlyCandidates.length === 0) return null;
+                        return (
+                          <div className="rounded-2xl bg-white border-2 border-[#C4B5FD] p-4 space-y-3">
+                            <div>
+                              <h3 className="font-display font-bold text-sm @tablet:text-base text-[#4A2511] flex items-center gap-1.5">
+                                <Unlock className="w-4 h-4 text-[#7C3AED] shrink-0" />
+                                <span>ปลดล็อคเข้างานก่อนเวลา (กรณีเข้าก่อนเวลามากๆ)</span>
+                              </h3>
+                              <p className="text-xs text-[#7C4D33]">
+                                เปิดให้พี่เลี้ยงกดเข้างานก่อนเวลากะได้ทันที และนับครบ 8 ชม. จากเวลาที่กดเข้างานจริง
+                              </p>
+                            </div>
+                            <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
+                              {earlyCandidates.map((st) => {
+                                const shiftDef = CAREGIVER_SHIFTS[st.authorizedShift!];
+                                return (
+                                  <div
+                                    key={st.caregiver.id}
+                                    className="rounded-2xl bg-[#F5F3FF]/70 border border-[#C4B5FD] p-3 flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-display font-bold text-sm text-[#4A2511]">
+                                        {st.caregiver.emoji} {st.caregiver.nickname}{' '}
+                                        <span className="text-xs font-normal text-[#7C4D33]">
+                                          ({shiftDef.label})
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-[#6D28D9] tabular-nums">
+                                        {st.isEarlyUnlockedToday
+                                          ? 'ปลดล็อคแล้ววันนี้'
+                                          : `ปกติเปิดเวลา ${st.clockInOpensAtLabel} น.`}
+                                      </div>
+                                    </div>
+                                    {st.isEarlyUnlockedToday ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onToggleCaregiverEarlyUnlock(
+                                            st.caregiver.id,
+                                            clock.dateKey,
+                                            false
+                                          )
+                                        }
+                                        className="min-h-[34px] px-3 rounded-xl bg-white border border-[#C4B5FD] text-[#6D28D9] text-xs font-display font-semibold cursor-pointer"
+                                      >
+                                        ล็อคกลับ
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onToggleCaregiverEarlyUnlock(
+                                            st.caregiver.id,
+                                            clock.dateKey,
+                                            true
+                                          )
+                                        }
+                                        className="min-h-[34px] px-3 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-display font-bold cursor-pointer"
+                                      >
+                                        ปลดล็อคเข้างาน
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Section A: Currently On-Duty Caregivers (Cancel Accidental Clock-In) */}
                       <div className="rounded-2xl bg-white border-2 border-[#FECDD3] p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2408,6 +2801,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   onUpdateCustomAction={onUpdateCustomAction}
                   onDeleteCustomAction={onDeleteCustomAction}
                   onOpenAddCustomAction={() => setAddActionOpenInHub(true)}
+                  activeOffHoursCount={activeOffHoursCount}
+                  onOpenOffHours={onOpenOffHours}
                 />
               )}
             </div>

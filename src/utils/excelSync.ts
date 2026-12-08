@@ -749,6 +749,9 @@ export function applyParsedExcelImport(
     caregiverLogs: nextCaregiverLogs,
     caregiverLeaves: current.caregiverLeaves,
     kidExtraRecords: current.kidExtraRecords,
+    offHoursLogs: current.offHoursLogs,
+    offHoursOtps: current.offHoursOtps,
+    offHoursSummaries: current.offHoursSummaries,
     settings: nextSettings,
   };
 }

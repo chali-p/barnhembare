@@ -2,32 +2,47 @@ import React, { useMemo, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
+  Car,
   Check,
   Clock,
+  Copy,
+  Dices,
   ExternalLink,
   FileSpreadsheet,
   KeyRound,
+  Lock,
   LogOut,
   MessageSquareShare,
   Moon,
+  RefreshCw,
   School,
   Send,
   Trash2,
+  Unlock,
   UserCheck,
   X,
 } from 'lucide-react';
+import {
+  buildOffHoursDailySummaryId,
+  buildOffHoursPersonKey,
+} from '../data/initialData';
 import {
   AppSettings,
   Caregiver,
   CaregiverLeaveRequest,
   CaregiverLeaveUpdatePatch,
   CaregiverShiftLog,
+  OffHoursDailySummary,
+  OffHoursLog,
+  OffHoursOtp,
+  OffHoursPersonRole,
 } from '../types/routine';
 import {
   CAREGIVER_SHIFTS,
   evaluateCaregiverStatuses,
   formatCountdownHHMM,
   formatDurationThai,
+  formatTimeFromMs,
   getEffectiveDaySchedule,
   isSchoolHolidayForCaregivers,
   WEEKLY_CAREGIVER_SCHEDULE,
@@ -35,6 +50,7 @@ import {
 import { EffectiveClock } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
 import { AdminCaregiverLeaveSection } from './AdminCaregiverLeaveSection';
+import type { OffHoursSummaryLockPayload } from './OffHoursModal';
 
 interface AdminCaregiverTabProps {
   caregivers: Caregiver[];
@@ -46,6 +62,7 @@ interface AdminCaregiverTabProps {
   hasZeroLoginWebhook: boolean;
   onUpdateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
+  onToggleCaregiverEarlyUnlock: (caregiverId: string, dateKey: string, unlocked: boolean) => void;
   onForceClockOut: (logId: string) => void;
   onDeleteCaregiverLog: (logId: string) => void;
   onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
@@ -55,6 +72,18 @@ interface AdminCaregiverTabProps {
   onGoogleSignIn: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
+  adminRole?: 'admin' | 'creator';
+  offHoursLogs?: OffHoursLog[];
+  offHoursSummaries?: OffHoursDailySummary[];
+  offHoursOtps?: OffHoursOtp[];
+  internetTimeOffsetMs?: number;
+  onCreateOffHoursOtp?: (role: 'admin' | 'creator') => OffHoursOtp;
+  onDeleteOffHoursOtp?: (otpId: string) => void;
+  onCompleteOffHoursLog?: (logId: string, note?: string) => void;
+  onDeleteOffHoursLog?: (logId: string) => void;
+  onLockOffHoursSummary?: (payload: OffHoursSummaryLockPayload) => void;
+  onDeleteOffHoursSummary?: (summaryId: string) => void;
+  onOpenOffHours?: () => void;
 }
 
 export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
@@ -67,6 +96,7 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   hasZeroLoginWebhook,
   onUpdateSettings,
   onUpdateCaregiver,
+  onToggleCaregiverEarlyUnlock,
   onForceClockOut,
   onDeleteCaregiverLog,
   onClearCaregiverLogs,
@@ -76,10 +106,25 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   onGoogleSignIn,
   onRequestCreateSheet,
   onRequestSyncCaregivers,
+  adminRole = 'admin',
+  offHoursLogs = [],
+  offHoursSummaries = [],
+  offHoursOtps = [],
+  internetTimeOffsetMs = 0,
+  onCreateOffHoursOtp,
+  onDeleteOffHoursOtp,
+  onCompleteOffHoursLog,
+  onDeleteOffHoursLog,
+  onLockOffHoursSummary,
+  onDeleteOffHoursSummary,
+  onOpenOffHours,
 }) => {
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [pinDraft, setPinDraft] = useState('');
   const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
+  const [confirmDeleteOffHoursId, setConfirmDeleteOffHoursId] = useState<string | null>(null);
+  const [confirmDeleteSummaryId, setConfirmDeleteSummaryId] = useState<string | null>(null);
+  const [copiedOtpId, setCopiedOtpId] = useState<string | null>(null);
   const [confirmCancelOnDutyId, setConfirmCancelOnDutyId] = useState<string | null>(null);
   const [confirmBulkClearMode, setConfirmBulkClearMode] = useState<'on_duty' | 'today' | 'all' | null>(null);
   const [logCaregiverFilter, setLogCaregiverFilter] = useState<string>('all');
@@ -89,9 +134,114 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
     subtitle: string;
   } | null>(null);
 
+  const realNowMs = Date.now() + internetTimeOffsetMs;
+
+  const offHoursRoundById = useMemo(() => {
+    const groups = new Map<string, OffHoursLog[]>();
+    offHoursLogs.forEach((l) => {
+      const key = `${l.dateKey}|${buildOffHoursPersonKey(l.personRole, l.personName, l.personId)}`;
+      const list = groups.get(key) ?? [];
+      list.push(l);
+      groups.set(key, list);
+    });
+    const out: Record<string, number> = {};
+    groups.forEach((list) => {
+      [...list]
+        .sort((a, b) => a.startMs - b.startMs)
+        .forEach((item, idx) => {
+          out[item.id] = idx + 1;
+        });
+    });
+    return out;
+  }, [offHoursLogs]);
+
+  const todayOffHoursSummaryGroups = useMemo(() => {
+    const summaryMap = new Map(offHoursSummaries.map((s) => [s.id, s]));
+    const personMap = new Map<
+      string,
+      {
+        personKey: string;
+        personRole: OffHoursPersonRole;
+        personId?: string;
+        personName: string;
+        sessions: OffHoursLog[];
+      }
+    >();
+    offHoursLogs
+      .filter((l) => l.dateKey === clock.dateKey)
+      .forEach((l) => {
+        const personKey = buildOffHoursPersonKey(l.personRole, l.personName, l.personId);
+        const existing = personMap.get(personKey);
+        if (existing) {
+          existing.sessions.push(l);
+        } else {
+          personMap.set(personKey, {
+            personKey,
+            personRole: l.personRole,
+            personId: l.personId,
+            personName: l.personName,
+            sessions: [l],
+          });
+        }
+      });
+
+    return Array.from(personMap.values()).map((g) => {
+      const sessions = [...g.sessions].sort((a, b) => a.startMs - b.startMs);
+      const completedSessions = sessions.filter((s) => s.status === 'completed');
+      const activeSessions = sessions.filter((s) => s.status === 'active');
+      const totalMinutes = completedSessions.reduce((acc, s) => {
+        if (typeof s.durationMinutes === 'number') return acc + s.durationMinutes;
+        if (typeof s.endMs === 'number') {
+          return acc + Math.max(0, Math.round((s.endMs - s.startMs) / 60000));
+        }
+        return acc;
+      }, 0);
+      const summaryId = buildOffHoursDailySummaryId(
+        clock.dateKey,
+        g.personRole,
+        g.personName,
+        g.personId
+      );
+      const existingSummary = summaryMap.get(summaryId);
+      const needsRelock = Boolean(
+        existingSummary &&
+          (existingSummary.sessionCount !== completedSessions.length ||
+            existingSummary.totalMinutes !== totalMinutes)
+      );
+      return {
+        ...g,
+        sessions,
+        completedSessions,
+        activeSessions,
+        totalMinutes,
+        existingSummary,
+        needsRelock,
+      };
+    });
+  }, [offHoursLogs, offHoursSummaries, clock.dateKey]);
+
+  const handleCopyOtp = async (otp: OffHoursOtp) => {
+    const issuer = otp.issuedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ';
+    const text = `รหัสยืนยันนอกเวลางาน บ้านน้องหมี: ${otp.code} (ใช้ได้ 1 ครั้ง ถึงเวลา ${formatTimeFromMs(otp.expiresAtMs)} น. · ออกโดย${issuer})`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback ignored in sandboxed iframes
+    }
+    setCopiedOtpId(otp.id);
+    window.setTimeout(() => setCopiedOtpId((cur) => (cur === otp.id ? null : cur)), 2000);
+  };
+
   const summary = useMemo(
-    () => evaluateCaregiverStatuses(caregivers, caregiverLogs, clock, settings),
-    [caregivers, caregiverLogs, clock, settings]
+    () =>
+      evaluateCaregiverStatuses(
+        caregivers,
+        caregiverLogs,
+        clock,
+        settings,
+        caregiverLeaves
+      ),
+    [caregivers, caregiverLogs, clock, settings, caregiverLeaves]
   );
 
   const holidayWeekday = isSchoolHolidayForCaregivers(clock, settings);
@@ -231,6 +381,517 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      {/* Admin / Creator Early Clock-In Unlock Section */}
+      {(() => {
+        const earlyCandidates = summary.statuses.filter(
+          (st) =>
+            !st.activeLog &&
+            !st.hasCompletedToday &&
+            !st.activeLeaveToday &&
+            Boolean(st.authorizedShift) &&
+            !st.clockInAfterEnd &&
+            (st.clockInBeforeOpen || st.isEarlyUnlockedToday)
+        );
+        if (earlyCandidates.length === 0) return null;
+        return (
+          <section className="bg-white border-2 border-[#C4B5FD] rounded-3xl p-4 @tablet:p-6 space-y-3.5">
+            <div>
+              <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
+                <Unlock className="w-5 h-5 text-[#7C3AED] shrink-0" />
+                <span>ปลดล็อคเข้างานก่อนเวลา (กรณีมาก่อนเวลากะหลายชั่วโมง)</span>
+              </h2>
+              <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
+                ผู้จัดการและผู้สร้างสามารถเปิดปุ่มเข้างานล่วงหน้าให้พี่เลี้ยงที่มาก่อนเวลาได้ (เมื่อกดเข้างานแล้วจะนับครบ 8 ชม. จากเวลาที่เข้างานจริง)
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3">
+              {earlyCandidates.map((st) => {
+                const cg = st.caregiver;
+                const shiftDef = CAREGIVER_SHIFTS[st.authorizedShift!];
+                return (
+                  <div
+                    key={cg.id}
+                    className={`rounded-2xl border-2 p-3.5 flex flex-wrap items-center justify-between gap-2.5 ${
+                      st.isEarlyUnlockedToday
+                        ? 'bg-[#F5F3FF] border-[#A78BFA]'
+                        : 'bg-[#FFFBEB]/80 border-[#FDE68A]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-display font-bold text-sm text-[#4A2511] flex items-center gap-1.5">
+                        <span>{cg.emoji}</span>
+                        <span>{cg.nickname}</span>
+                        <span className="text-xs font-normal text-[#7C4D33]">
+                          ({shiftDef.label} · {shiftDef.timeRange})
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#6D28D9] font-medium tabular-nums">
+                        {st.isEarlyUnlockedToday
+                          ? 'ปลดล็อคเข้างานก่อนเวลาแล้ววันนี้'
+                          : `ปกติเปิดกดเวลา ${st.clockInOpensAtLabel} น.`}
+                      </div>
+                    </div>
+
+                    {st.isEarlyUnlockedToday ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleCaregiverEarlyUnlock(cg.id, clock.dateKey, false)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#FFF1F2] border border-[#C4B5FD] text-[#6D28D9] font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>ล็อคกลับตามเวลา</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onToggleCaregiverEarlyUnlock(cg.id, clock.dateKey, true)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>ปลดล็อคเข้างานก่อนเวลา</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Off-Hours Work & Remote 4-Digit Random OTP Section */}
+      <section className="bg-white border-2 border-[#C7D2FE] rounded-3xl p-4 @tablet:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
+              <Car className="w-5 h-5 text-[#4338CA] shrink-0" />
+              <span>
+                ปุ่มนอกเวลางาน &amp; เลขสุ่ม 4 ตัว (สำหรับคนขับรถ / ผู้ปฏิบัติงานนอกเวลา)
+              </span>
+            </h2>
+            <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
+              ผู้จัดการและผู้สร้างสามารถสุ่มเลข 4 ตัวแบบใช้ได้ครั้งเดียว (อายุ 15 นาที) ส่งทาง LINE ให้คนขับรถหรือผู้ปฏิบัติงานที่อยู่ไกลกันใช้ยืนยันได้ทันที
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenOffHours && (
+              <button
+                type="button"
+                onClick={onOpenOffHours}
+                className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Car className="w-4 h-4" />
+                <span>เปิดบันทึกนอกเวลางาน</span>
+              </button>
+            )}
+            {onCreateOffHoursOtp && (
+              <button
+                type="button"
+                onClick={() => onCreateOffHoursOtp(adminRole)}
+                className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#4338CA] hover:bg-[#3730A3] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Dices className="w-4 h-4" />
+                <span>สุ่มเลข 4 ตัวให้คนขับรถ/ผู้ใช้งาน</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* OTP Codes List */}
+        {offHoursOtps.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-display font-bold text-[#3730A3]">
+              เลขสุ่ม 4 ตัวล่าสุด ({offHoursOtps.filter((o) => !o.used && realNowMs <= o.expiresAtMs).length} รหัสกำลังใช้งานได้)
+            </div>
+            <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
+              {offHoursOtps.slice(0, 8).map((otp) => {
+                const isExpired = !otp.used && realNowMs > otp.expiresAtMs;
+                const isActive = !otp.used && !isExpired;
+                const minsLeft = Math.max(1, Math.ceil((otp.expiresAtMs - realNowMs) / 60000));
+                return (
+                  <div
+                    key={otp.id}
+                    className={`rounded-2xl border-2 p-3 flex items-center justify-between gap-2.5 ${
+                      isActive
+                        ? 'bg-[#EEF2FF] border-[#A5B4FC]'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0] opacity-75'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-xl tracking-widest text-[#312E81]">
+                          {otp.code}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-white border border-[#C7D2FE] text-[10px] font-semibold text-[#4338CA]">
+                          {otp.issuedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#475569] mt-0.5 tabular-nums">
+                        {otp.used
+                          ? `ใช้งานแล้วโดย ${otp.usedByName || 'ผู้ใช้งาน'}`
+                          : isExpired
+                          ? `หมดอายุแล้ว (${formatTimeFromMs(otp.expiresAtMs)} น.)`
+                          : `ใช้ได้ 1 ครั้ง · เหลือ ${minsLeft} นาที (ถึง ${formatTimeFromMs(otp.expiresAtMs)} น.)`}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isActive && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyOtp(otp)}
+                          className="min-h-[34px] px-2.5 rounded-xl bg-white hover:bg-[#E0E7FF] border border-[#A5B4FC] text-[#3730A3] text-[11px] font-display font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedOtpId === otp.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#059669]" />
+                              <span>คัดลอกแล้ว</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>คัดลอกส่ง LINE</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {onDeleteOffHoursOtp && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteOffHoursOtp(otp.id)}
+                          aria-label="ลบเลขสุ่ม 4 ตัว"
+                          className="min-h-[34px] min-w-[34px] rounded-xl bg-white hover:bg-[#FFE4E6] border border-[#FECDD3] text-[#BE123C] inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Today's Per-Person Off-Hours Daily Summary & Lock (Direct 1-Tap for Manager/Creator) */}
+        {todayOffHoursSummaryGroups.length > 0 && (
+          <div className="rounded-2xl bg-[#F0F9FF] border-2 border-[#BAE6FD] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-display font-bold text-[#0C4A6E] flex items-center gap-1.5">
+                <Lock className="w-4 h-4 text-[#0284C7]" />
+                <span>สรุปเวลาเพื่อยึดค่านอกเวลางานวันนี้ ({clock.thaiDateDisplay})</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {todayOffHoursSummaryGroups.map((group) => {
+                const hasActive = group.activeSessions.length > 0;
+                const canLock = !hasActive && group.completedSessions.length > 0;
+                return (
+                  <div
+                    key={group.personKey}
+                    className="rounded-xl bg-white border border-[#BAE6FD] p-3 flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-display font-bold text-sm text-[#4A2511]">
+                          {group.personName}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#E0F2FE] text-[#0369A1] text-[10px] font-bold">
+                          วันนี้ {group.sessions.length} รอบ · รวม{' '}
+                          {formatDurationThai(group.totalMinutes * 60000)}
+                        </span>
+                        {group.existingSummary ? (
+                          group.needsRelock ? (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] text-[10px] font-bold">
+                              มีรอบใหม่เพิ่มมา
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#ECFDF5] text-[#047857] text-[10px] font-bold">
+                              ยึดค่าแล้ว ✓ ({group.existingSummary.lockedTime} น.)
+                            </span>
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-lg bg-[#FFF1F2] text-[#BE123C] text-[10px] font-bold">
+                            ยังไม่สรุปยึดค่า
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1 text-[11px] text-[#475569] tabular-nums">
+                        {group.sessions.map((s, idx) => (
+                          <span
+                            key={s.id}
+                            className="px-1.5 py-0.5 rounded bg-[#F8FAFC] border border-[#E2E8F0]"
+                          >
+                            รอบ {idx + 1}: {s.startTime}
+                            {s.endTime ? `–${s.endTime}` : '–กำลังทำ'}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {onLockOffHoursSummary && (
+                      <button
+                        type="button"
+                        disabled={!canLock}
+                        onClick={() =>
+                          onLockOffHoursSummary({
+                            dateKey: clock.dateKey,
+                            personRole: group.personRole,
+                            personId: group.personId,
+                            personName: group.personName,
+                            sessionIds: group.completedSessions.map((s) => s.id),
+                            totalMinutes: group.totalMinutes,
+                            note: group.existingSummary?.note,
+                            authMethod: adminRole === 'creator' ? 'creator_pin' : 'admin_pin',
+                            authorizedByRole: adminRole,
+                          })
+                        }
+                        className={`min-h-[36px] px-3.5 rounded-xl text-xs font-display font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                          !canLock
+                            ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                            : group.needsRelock
+                            ? 'bg-[#D97706] hover:bg-[#B45309] text-white cursor-pointer'
+                            : 'bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer'
+                        }`}
+                      >
+                        {hasActive ? (
+                          <span>รอปิดรอบที่กำลังทำ</span>
+                        ) : group.needsRelock ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>อัปเดตสรุปเวลายึดค่า</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>
+                              {group.existingSummary
+                                ? 'ยึดค่าซ้ำอีกครั้ง'
+                                : 'สรุปเวลาเพื่อยึดค่า'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Historical Locked Daily Summaries */}
+        {offHoursSummaries.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-display font-bold text-[#0C4A6E]">
+              ประวัติสรุปเวลายึดค่าประจำวัน ({offHoursSummaries.length} รายการ)
+            </div>
+            <div className="space-y-1.5">
+              {offHoursSummaries.slice(0, 15).map((sum) => (
+                <div
+                  key={sum.id}
+                  className="rounded-xl bg-[#F0F9FF]/70 border border-[#BAE6FD] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 text-xs tabular-nums">
+                    <span className="font-display font-bold text-[#4A2511]">{sum.personName}</span>
+                    <span className="mx-1.5 text-[#7C4D33]">·</span>
+                    <span className="text-[#0369A1]">
+                      {sum.dateKey} · สรุป {sum.sessionCount} รอบ ={' '}
+                      <strong>{formatDurationThai(sum.totalMinutes * 60000)}</strong> (ยึดค่า{' '}
+                      {sum.lockedTime} น.)
+                    </span>
+                    {sum.note && <span className="text-[#7C4D33]"> · {sum.note}</span>}
+                    {sum.sheetSynced && (
+                      <span className="ml-1.5 text-[10px] font-semibold text-[#059669]">
+                        Sheet ✓
+                      </span>
+                    )}
+                  </div>
+
+                  {onDeleteOffHoursSummary && (
+                    confirmDeleteSummaryId === sum.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteOffHoursSummary(sum.id);
+                            setConfirmDeleteSummaryId(null);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-[#E11D48] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          ลบ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSummaryId(null)}
+                          className="px-2 py-1 rounded-lg bg-white text-[#7C4D33] text-[11px] font-semibold cursor-pointer"
+                        >
+                          ยกเลิก
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSummaryId(sum.id)}
+                        aria-label="ลบสรุปเวลายึดค่า"
+                        className="p-1.5 rounded-lg bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#BE123C] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Recent Off-Hours Logs */}
+        {offHoursLogs.length === 0 ? (
+          <div className="rounded-2xl bg-[#EEF2FF]/50 border border-[#E0E7FF] p-3.5 text-xs text-[#475569]">
+            ยังไม่มีบันทึกปฏิบัติงานนอกเวลางาน · ปุ่ม &ldquo;นอกเวลางาน&rdquo; อยู่ในมุมพี่เลี้ยง (แตะจมูกน้องหมี / หน้าตั้งค่าพี่เลี้ยง) สามารถกดเข้า–ออกได้ไม่จำกัดครั้ง/วัน และกดสรุปเวลาเพื่อยึดค่าได้ค่ะ
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="text-xs font-display font-bold text-[#4A2511]">
+              รายการนอกเวลางานล่าสุด ({offHoursLogs.length} รายการ)
+            </div>
+            <div className="space-y-2">
+              {offHoursLogs.slice(0, 20).map((oh) => {
+                const isActive = oh.status === 'active';
+                const authLabel =
+                  oh.authMethod === 'creator_otp'
+                    ? `เลขสุ่ม 4 ตัว (ผู้สร้าง: ${oh.authOtpCode || '****'})`
+                    : oh.authMethod === 'admin_otp'
+                    ? `เลขสุ่ม 4 ตัว (ผู้จัดการ: ${oh.authOtpCode || '****'})`
+                    : oh.authMethod === 'creator_pin'
+                    ? 'รหัสผู้สร้าง'
+                    : 'รหัสผู้จัดการ';
+                return (
+                  <div
+                    key={oh.id}
+                    className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2.5 ${
+                      isActive ? 'bg-[#FFFBEB] border-[#FCD34D]' : 'bg-white border-[#E0E7FF]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display font-bold text-sm text-[#4A2511]">
+                          {oh.personName}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#EEF2FF] text-[#3730A3] text-[10px] font-semibold">
+                          {oh.personRole === 'driver'
+                            ? 'คนขับรถ'
+                            : oh.personRole === 'caregiver'
+                            ? 'พี่เลี้ยง'
+                            : oh.personRole === 'member'
+                            ? 'สมาชิก/เด็ก'
+                            : 'อื่นๆ'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#E0F2FE] text-[#0369A1] text-[10px] font-bold">
+                          รอบที่ {offHoursRoundById[oh.id] ?? 1}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                            isActive
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : 'bg-[#ECFDF5] text-[#047857]'
+                          }`}
+                        >
+                          {isActive ? 'กำลังปฏิบัติงาน' : 'เสร็จสิ้นแล้ว'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#FDF2F8] text-[#9D174D] text-[10px] font-semibold">
+                          ยืนยัน: {authLabel}
+                        </span>
+                        {oh.sheetSynced && (
+                          <span className="text-[10px] font-semibold text-[#047857]">Sheet ✓</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#5C321A] tabular-nums">
+                        {oh.dateKey} · เข้า {oh.startTime} น.
+                        {oh.endTime ? ` – ออก ${oh.endTime} น.` : ''}
+                        {oh.durationMinutes !== undefined
+                          ? ` (${formatDurationThai(oh.durationMinutes * 60000)})`
+                          : ''}
+                        {' · '}
+                        <span className="font-medium">{oh.reason}</span>
+                        {oh.note ? ` (${oh.note})` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {oh.photoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              src: oh.photoDataUrl!,
+                              title: `นอกเวลางาน: ${oh.personName}`,
+                              subtitle: `${oh.dateKey} · ${oh.startTime} น.`,
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-[#FDF2F8] border border-[#F9A8D4] text-[#9D174D] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <img
+                            src={oh.photoDataUrl}
+                            alt="ภาพนอกเวลางาน"
+                            className="w-5 h-5 rounded object-cover"
+                          />
+                          <span>ดูภาพ</span>
+                        </button>
+                      )}
+                      {isActive && onCompleteOffHoursLog && (
+                        <button
+                          type="button"
+                          onClick={() => onCompleteOffHoursLog(oh.id)}
+                          className="min-h-[34px] px-3 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-display font-semibold cursor-pointer"
+                        >
+                          กดออกนอกเวลางาน
+                        </button>
+                      )}
+                      {onDeleteOffHoursLog && (
+                        confirmDeleteOffHoursId === oh.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteOffHoursLog(oh.id);
+                                setConfirmDeleteOffHoursId(null);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#E11D48] text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              ลบ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOffHoursId(null)}
+                              className="px-2 py-1 rounded-lg bg-[#FDF2F8] text-[#7C4D33] text-[11px] font-semibold cursor-pointer"
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOffHoursId(oh.id)}
+                            aria-label="ลบบันทึกนอกเวลางาน"
+                            className="p-1.5 rounded-lg bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#BE123C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </section>

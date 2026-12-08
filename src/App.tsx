@@ -26,12 +26,19 @@ import {
 } from './components/KidExtrasModal';
 import { LaundryScheduleModal } from './components/LaundryScheduleModal';
 import { MockTimeModal } from './components/MockTimeModal';
+import {
+  OffHoursModal,
+  OffHoursSubmissionPayload,
+  OffHoursSummaryLockPayload,
+} from './components/OffHoursModal';
 import { QuickQaModal } from './components/QuickQaModal';
 import {
   appendCaregiverLeavesToGoogleSheet,
   appendCaregiverLogsToGoogleSheet,
   appendKidExtrasToGoogleSheet,
   appendKidLogsToGoogleSheet,
+  appendOffHoursDailySummariesToGoogleSheet,
+  appendOffHoursLogsToGoogleSheet,
   appendUnifiedRecordsToGoogleSheet,
   buildAllUnifiedRows,
   buildSpreadsheetUrl,
@@ -44,18 +51,22 @@ import {
   pushKidExtraRecordViaWebhook,
   pushKidExtrasBatchViaWebhook,
   pushKidLogsViaWebhook,
+  pushOffHoursDailySummariesViaWebhook,
+  pushOffHoursLogsViaWebhook,
   pushUnifiedMasterViaWebhook,
   saveSharedSheetConfigOnServer,
   SHEET_TAB_CAREGIVER_LEAVES,
   SHEET_TAB_CAREGIVERS,
   SHEET_TAB_KID_EXTRAS,
   SHEET_TAB_KIDS,
+  SHEET_TAB_OFF_HOURS,
   SHEET_TAB_UNIFIED,
   signInWithGoogleSheets,
   signOutGoogleSheets,
   testSharedSheetWebhook,
 } from './services/googleSheetsService';
 import {
+  completeOffHoursLogInCloud,
   deleteCaregiverLeaveFromCloud,
   deleteCaregiverLogFromCloud,
   deleteCaregiverLogsBatchFromCloud,
@@ -63,8 +74,14 @@ import {
   deleteCustomActionFromCloud,
   deleteKidExtraRecordFromCloud,
   deleteMemberFromCloud,
+  deleteOffHoursDailySummaryFromCloud,
+  deleteOffHoursLogFromCloud,
+  deleteOffHoursOtpFromCloud,
   markCaregiverLogSheetSyncedInCloud,
   markCheckInLogSheetSyncedInCloud,
+  markOffHoursDailySummarySheetSyncedInCloud,
+  markOffHoursLogSheetSyncedInCloud,
+  markOffHoursOtpUsedInCloud,
   saveCaregiverClockInToCloud,
   saveCaregiverClockOutToCloud,
   saveCaregiverLeaveToCloud,
@@ -74,6 +91,9 @@ import {
   saveHouseConfigToCloud,
   saveKidExtraRecordToCloud,
   saveMemberToCloud,
+  saveOffHoursDailySummaryToCloud,
+  saveOffHoursLogToCloud,
+  saveOffHoursOtpToCloud,
   savePermissionToCloud,
   subscribeToHouseholdRealtime,
   updateCaregiverLeaveInCloud,
@@ -85,7 +105,12 @@ import {
   createSheetPhotoDataUrl,
   fetchInternetTimeOffset,
 } from './services/internetTimeAndLine';
-import { CREATOR_DEFAULT_PIN } from './data/initialData';
+import {
+  buildOffHoursDailySummaryId,
+  CREATOR_DEFAULT_PIN,
+  generateSafeFourDigitOtp,
+  OFF_HOURS_OTP_TTL_MS,
+} from './data/initialData';
 import { routineRepository } from './services/storageRepository';
 import {
   ActionDefinition,
@@ -104,14 +129,20 @@ import {
   FaqItem,
   KidExtraRecord,
   Member,
+  OffHoursDailySummary,
+  OffHoursLog,
+  OffHoursOtp,
   PhoneStatus,
 } from './types/routine';
 import { getBirthdayMembersForDate } from './utils/birthdayUtils';
 import {
-  CAREGIVER_SHIFT_DURATION_MS,
   CAREGIVER_SHIFTS,
+  computeCaregiverUnlockClockOutMs,
+  evaluateCaregiverStatuses,
+  formatDurationThai,
   formatTimeFromMs,
   getEffectiveTimestampMs,
+  getShiftWindowMsForDate,
 } from './utils/caregiverSchedule';
 import { getLaundryScheduleForDate } from './utils/laundrySchedule';
 import {
@@ -135,6 +166,7 @@ export default function App() {
   const [quickQaOpen, setQuickQaOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
+  const [offHoursOpen, setOffHoursOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
   const [mockTimeModalOpen, setMockTimeModalOpen] = useState(false);
   const [adminPinOpen, setAdminPinOpen] = useState(false);
@@ -308,6 +340,30 @@ export default function App() {
           }));
           return { ...prev, kidExtraRecords: merged };
         });
+      },
+      onOffHoursLogs: (cloudOffHours) => {
+        setState((prev) => {
+          const localThumbMap = new Map(
+            prev.offHoursLogs.map((l) => [l.id, l.photoDataUrl])
+          );
+          const merged = cloudOffHours.map((l) => ({
+            ...l,
+            photoDataUrl: localThumbMap.get(l.id),
+          }));
+          return { ...prev, offHoursLogs: merged };
+        });
+      },
+      onOffHoursOtps: (cloudOtps) => {
+        setState((prev) => ({
+          ...prev,
+          offHoursOtps: cloudOtps,
+        }));
+      },
+      onOffHoursSummaries: (cloudSummaries) => {
+        setState((prev) => ({
+          ...prev,
+          offHoursSummaries: cloudSummaries,
+        }));
       },
     });
     return () => unsubscribe();
@@ -550,6 +606,8 @@ export default function App() {
         prev.settings.cameraFrameStyle === nextSettings.cameraFrameStyle &&
         prev.settings.caregiverWeekendSchoolDay === nextSettings.caregiverWeekendSchoolDay &&
         prev.settings.caregiverRequirePin === nextSettings.caregiverRequirePin &&
+        prev.settings.caregiverEarlyUnlockDateKey === nextSettings.caregiverEarlyUnlockDateKey &&
+        prev.settings.caregiverEarlyUnlockIds === nextSettings.caregiverEarlyUnlockIds &&
         prev.settings.googleSheetUrl === nextSettings.googleSheetUrl &&
         prev.settings.googleSheetWebhookUrl === nextSettings.googleSheetWebhookUrl;
       if (!onlyMockChanged) {
@@ -772,7 +830,86 @@ export default function App() {
       meta: CaregiverAttendanceSubmissionMeta = { method: 'pin' }
     ): Promise<CaregiverAttendanceSyncResult> => {
       const effectiveNowMs = getEffectiveTimestampMs(clock);
-      const unlockClockOutMs = effectiveNowMs + CAREGIVER_SHIFT_DURATION_MS;
+      const targetDateKey = clock.dateKey;
+      const failResult = (msg: string): CaregiverAttendanceSyncResult => {
+        setToastMessage(msg);
+        return {
+          sheetAttempted: false,
+          sheetOk: false,
+          photosSaved: 0,
+          needsScriptUpdateForPhotos: false,
+          sheetMessage: msg,
+        };
+      };
+
+      if (meta.targetDateKey && meta.targetDateKey !== targetDateKey) {
+        return failResult('ลงเวลาเข้า–ออกงานได้เฉพาะวันปัจจุบันตามตารางงานเท่านั้น');
+      }
+
+      const existingSameDayOrActive = state.caregiverLogs.find(
+        (l) =>
+          l.caregiverId === caregiver.id &&
+          (l.status === 'on_duty' || l.dateKey === targetDateKey)
+      );
+      if (existingSameDayOrActive) {
+        return failResult(
+          existingSameDayOrActive.status === 'on_duty'
+            ? `${caregiver.nickname} กำลังเข้างานอยู่แล้ว กรุณากดออกงานเมื่อครบ 8 ชม.`
+            : `${caregiver.nickname} ลงเวลาเข้า–ออกงานวันนี้ครบ 1 ครั้งแล้ว (วันละ 1 ครั้ง)`
+        );
+      }
+
+      const scheduleEval = evaluateCaregiverStatuses(
+        state.caregivers,
+        state.caregiverLogs,
+        clock,
+        state.settings,
+        state.caregiverLeaves
+      );
+      const cgStatus = scheduleEval.statuses.find((s) => s.caregiver.id === caregiver.id);
+      if (!cgStatus) {
+        return failResult('ไม่พบข้อมูลพี่เลี้ยงในระบบ');
+      }
+      if (cgStatus.activeLeaveToday) {
+        return failResult(
+          `${caregiver.nickname} มีรายการลางานที่อนุมัติแล้ววันนี้ ไม่สามารถกดเข้างานได้`
+        );
+      }
+      if (!cgStatus.authorizedShift) {
+        return failResult(
+          `วันนี้เป็นวันหยุดประจำสัปดาห์ของ ${caregiver.nickname} ตามตารางงาน`
+        );
+      }
+
+      const assignedShift = cgStatus.authorizedShift;
+      if (shiftCode !== assignedShift) {
+        return failResult(
+          `กรุณากดเข้างานตามตารางกะของวันนี้ (${CAREGIVER_SHIFTS[assignedShift].label})`
+        );
+      }
+
+      const shiftWin = getShiftWindowMsForDate(targetDateKey, assignedShift);
+      const isUnlockedEarly = cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs;
+      if (!cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs) {
+        return failResult(
+          `ยังไม่ถึงเวลาเข้า${CAREGIVER_SHIFTS[assignedShift].label} (เปิดให้กดเวลา ${formatTimeFromMs(
+            shiftWin.openAtMs
+          )} น.)`
+        );
+      }
+      if (effectiveNowMs > shiftWin.endMs) {
+        return failResult(
+          `หมดเวลาเข้างาน${CAREGIVER_SHIFTS[assignedShift].label} ของวันนี้แล้ว (${CAREGIVER_SHIFTS[assignedShift].timeRange})`
+        );
+      }
+
+      const isReplacementShift = Boolean(cgStatus.replacementShift && !cgStatus.scheduledShift);
+      const unlockClockOutMs = computeCaregiverUnlockClockOutMs(
+        effectiveNowMs,
+        targetDateKey,
+        assignedShift,
+        cgStatus.isEarlyUnlockedToday
+      );
       const logId = `cglog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const photoThumb = meta.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
@@ -781,24 +918,34 @@ export default function App() {
         ? await createSheetPhotoDataUrl(meta.photoDataUrl, 600)
         : undefined;
 
+      const baseNote =
+        isReplacementShift && cgStatus.replacingNickname
+          ? `เข้าแทนกะ (${cgStatus.replacingNickname})`
+          : isSwapShift
+          ? 'แลกกะ / เข้าแทน'
+          : meta.method === 'camera'
+          ? 'เข้างานพร้อมภาพถ่ายกล้อง barnhem'
+          : undefined;
+      const clockInNote = isUnlockedEarly
+        ? baseNote
+          ? `${baseNote} · เข้าก่อนเวลา (ปลดล็อคโดยผู้ดูแล)`
+          : 'เข้างานก่อนเวลา (ปลดล็อคโดยผู้ดูแล)'
+        : baseNote;
+
       const newLog: CaregiverShiftLog = {
         id: logId,
         caregiverId: caregiver.id,
         caregiverNickname: caregiver.nickname,
-        shiftCode,
-        dateKey: meta.targetDateKey || clock.dateKey,
+        shiftCode: assignedShift,
+        dateKey: targetDateKey,
         clockInTime: clock.timeString,
         clockInMs: effectiveNowMs,
         unlockClockOutMs,
         status: 'on_duty',
-        isSwapShift,
+        isSwapShift: isReplacementShift || isSwapShift,
         verificationMethod: meta.method,
         photoDataUrl: photoThumb || undefined,
-        note: isSwapShift
-          ? 'แลกกะ / เข้าแทน'
-          : meta.method === 'camera'
-          ? 'เข้างานพร้อมภาพถ่ายกล้อง barnhem'
-          : undefined,
+        note: clockInNote,
       };
 
       setState((prev) => {
@@ -878,17 +1025,54 @@ export default function App() {
     [
       clock,
       hasZeroLoginWebhook,
-      state.settings.googleSheetWebhookUrl,
+      state.caregiverLeaves,
+      state.caregiverLogs,
+      state.caregivers,
+      state.settings,
     ]
   );
 
   const handleCaregiverClockOut = useCallback(
     async (
       logId: string,
-      meta?: CaregiverAttendanceSubmissionMeta
+      meta?: CaregiverAttendanceSubmissionMeta,
+      options?: { isAdminOverride?: boolean }
     ): Promise<CaregiverAttendanceSyncResult> => {
       const effectiveNowMs = getEffectiveTimestampMs(clock);
       const targetLog = state.caregiverLogs.find((l) => l.id === logId);
+      if (!targetLog) {
+        return {
+          sheetAttempted: false,
+          sheetOk: false,
+          photosSaved: 0,
+          needsScriptUpdateForPhotos: false,
+          sheetMessage: 'ไม่พบข้อมูลเข้างาน',
+        };
+      }
+      if (targetLog.status === 'completed') {
+        const msg = `${targetLog.caregiverNickname} บันทึกออกงานวันนี้ไปแล้ว (1 ครั้ง/วัน)`;
+        setToastMessage(msg);
+        return {
+          sheetAttempted: false,
+          sheetOk: false,
+          photosSaved: 0,
+          needsScriptUpdateForPhotos: false,
+          sheetMessage: msg,
+        };
+      }
+      if (!options?.isAdminOverride && effectiveNowMs < targetLog.unlockClockOutMs) {
+        const msg = `ยังไม่ครบ 8 ชั่วโมงตามตารางงาน ออกงานได้เวลา ${formatTimeFromMs(
+          targetLog.unlockClockOutMs
+        )} น.`;
+        setToastMessage(msg);
+        return {
+          sheetAttempted: false,
+          sheetOk: false,
+          photosSaved: 0,
+          needsScriptUpdateForPhotos: false,
+          sheetMessage: msg,
+        };
+      }
       const photoThumb = meta?.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
         : undefined;
@@ -1010,6 +1194,35 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleCaregiverEarlyUnlock = useCallback(
+    (caregiverId: string, dateKey: string, unlocked: boolean) => {
+      const cg = state.caregivers.find((c) => c.id === caregiverId);
+      handleUpdateSettings((prev) => {
+        const currentIds =
+          prev.caregiverEarlyUnlockDateKey === dateKey &&
+          Array.isArray(prev.caregiverEarlyUnlockIds)
+            ? prev.caregiverEarlyUnlockIds
+            : [];
+        const nextIds = unlocked
+          ? Array.from(new Set([...currentIds, caregiverId]))
+          : currentIds.filter((id) => id !== caregiverId);
+        return {
+          ...prev,
+          caregiverEarlyUnlockDateKey: dateKey,
+          caregiverEarlyUnlockIds: nextIds,
+        };
+      });
+      if (cg) {
+        setToastMessage(
+          unlocked
+            ? `ปลดล็อคเข้างานก่อนเวลาให้ ${cg.nickname} แล้ว (นับทำงานครบ 8 ชม.)`
+            : `ยกเลิกสิทธิ์เข้างานก่อนเวลาของ ${cg.nickname} แล้ว`
+        );
+      }
+    },
+    [handleUpdateSettings, state.caregivers]
+  );
+
   // Google Sheets Auth & Confirmed Mutations (NEVER writes without explicit GoogleSheetConfirmModal!)
   const handleGoogleSignIn = useCallback(async () => {
     setIsGoogleSigningIn(true);
@@ -1098,6 +1311,7 @@ export default function App() {
           `แท็บที่ 3: ${SHEET_TAB_KID_EXTRAS} (เพิ่มเติม 6 หมวด: ป่วย/ของหาย/เบิกซื้อ/ใบเสร็จ/ไซส์/สุขภาพ)`,
           `แท็บที่ 4: ${SHEET_TAB_CAREGIVERS} (เข้า–ออกงานพี่เลี้ยง)`,
           `แท็บที่ 5: ${SHEET_TAB_CAREGIVER_LEAVES} (แจ้งลางานพี่เลี้ยง & คนแทนกะ)`,
+          `แท็บที่ 6: ${SHEET_TAB_OFF_HOURS} (นอกเวลางาน / คนขับรถ)`,
         ],
         confirmLabel: 'ยืนยันสร้าง Google Sheet รวม',
         onConfirm: async () => {
@@ -1116,7 +1330,7 @@ export default function App() {
             }));
             setSheetStatusMessage({
               type: 'success',
-              text: `สร้างไฟล์ "${created.title}" เรียบร้อยแล้ว (รวม 5 แท็บในไฟล์เดียว: แท็บรวม + เด็ก + เพิ่มเติมเด็ก + เข้า–ออกงาน + แจ้งลางาน)`,
+              text: `สร้างไฟล์ "${created.title}" เรียบร้อยแล้ว (รวม 6 แท็บในไฟล์เดียว: แท็บรวม + เด็ก + เพิ่มเติมเด็ก + เข้า–ออกงาน + แจ้งลางาน + นอกเวลางาน)`,
             });
             setToastMessage(`สร้าง Google Sheet "${created.title}" สำเร็จแล้ว!`);
             setSheetConfirmRequest(null);
@@ -1501,12 +1715,18 @@ export default function App() {
     const unsyncedKids = [...state.logs.filter((l) => !l.sheetSynced)].reverse();
     const unsyncedExtras = [...state.kidExtraRecords.filter((r) => !r.sheetSynced)].reverse();
     const unsyncedCg = [...state.caregiverLogs.filter((l) => !l.sheetSynced)].reverse();
+    const unsyncedOffHours = [...state.offHoursLogs.filter((l) => !l.sheetSynced)].reverse();
+    const unsyncedOffHoursSummaries = [
+      ...state.offHoursSummaries.filter((s) => !s.sheetSynced),
+    ].reverse();
     const allLeaves = [...state.caregiverLeaves].reverse();
     const totalAllRecords =
       state.logs.length +
       state.kidExtraRecords.length +
       state.caregiverLogs.length +
-      state.caregiverLeaves.length;
+      state.caregiverLeaves.length +
+      state.offHoursLogs.length +
+      state.offHoursSummaries.length;
 
     if (totalAllRecords === 0) {
       setToastMessage('ยังไม่มีข้อมูลสำหรับส่งเข้า Google Sheet');
@@ -1516,6 +1736,8 @@ export default function App() {
     const kidIdSet = new Set(unsyncedKids.map((l) => l.id));
     const extraIdSet = new Set(unsyncedExtras.map((r) => r.id));
     const cgIdSet = new Set(unsyncedCg.map((l) => l.id));
+    const offHoursIdSet = new Set(unsyncedOffHours.map((l) => l.id));
+    const offHoursSummaryIdSet = new Set(unsyncedOffHoursSummaries.map((s) => s.id));
 
     // Zero-login Webhook mode: push all unsynced detail rows + all leaves + backfill unified master tab with ZERO duplicates
     if (hasZeroLoginWebhook) {
@@ -1590,12 +1812,45 @@ export default function App() {
           if (rLeave.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
         }
 
+        if (unsyncedOffHours.length > 0) {
+          const rOff = await pushOffHoursLogsViaWebhook(
+            state.settings.googleSheetWebhookUrl,
+            unsyncedOffHours
+          );
+          if (!rOff.ok) {
+            setSheetStatusMessage({ type: 'error', text: rOff.message });
+            setToastMessage(rOff.message);
+            return;
+          }
+          photosSaved += rOff.photosSaved ?? 0;
+          if (rOff.needsScriptUpdateForPhotos) {
+            needsPhotoUpdate = true;
+            warningText = rOff.message;
+          }
+          if (rOff.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
+        }
+
+        if (unsyncedOffHoursSummaries.length > 0) {
+          const rSum = await pushOffHoursDailySummariesViaWebhook(
+            state.settings.googleSheetWebhookUrl,
+            unsyncedOffHoursSummaries
+          );
+          if (!rSum.ok) {
+            setSheetStatusMessage({ type: 'error', text: rSum.message });
+            setToastMessage(rSum.message);
+            return;
+          }
+          if (rSum.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
+        }
+
         // Backfill/upsert ALL historical records into the single Master Unified Sheet tab ("รวมทุกรายการบ้านน้องหมี")
         const rUnified = await pushUnifiedMasterViaWebhook(state.settings.googleSheetWebhookUrl, {
           kidLogs: state.logs,
           kidExtras: state.kidExtraRecords,
           caregiverLogs: state.caregiverLogs,
           caregiverLeaves: state.caregiverLeaves,
+          offHoursLogs: state.offHoursLogs,
+          offHoursSummaries: state.offHoursSummaries,
         });
         if (!rUnified.ok) {
           setSheetStatusMessage({ type: 'error', text: rUnified.message });
@@ -1616,16 +1871,26 @@ export default function App() {
           caregiverLogs: prev.caregiverLogs.map((l) =>
             cgIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
           ),
+          offHoursLogs: prev.offHoursLogs.map((l) =>
+            offHoursIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
+          ),
+          offHoursSummaries: prev.offHoursSummaries.map((s) =>
+            offHoursSummaryIdSet.has(s.id) ? { ...s, sheetSynced: true } : s
+          ),
         }));
         unsyncedKids.forEach((l) => void markCheckInLogSheetSyncedInCloud(l.id));
         unsyncedExtras.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
         unsyncedCg.forEach((c) => void markCaregiverLogSheetSyncedInCloud(c.id));
+        unsyncedOffHours.forEach((o) => void markOffHoursLogSheetSyncedInCloud(o.id));
+        unsyncedOffHoursSummaries.forEach(
+          (s) => void markOffHoursDailySummarySheetSyncedInCloud(s.id)
+        );
 
         const summaryText = needsPhotoUpdate
           ? warningText
           : needsUnifiedUpdate
           ? `ส่งข้อมูลลงแท็บย่อยแล้ว แต่กรุณาคัดลอกโค้ด Apps Script v3 ไป Deploy ทับ 1 ครั้ง เพื่อให้รวบรวมทุกรายการลงแท็บ "${SHEET_TAB_UNIFIED}" ใน Sheet เดียวกันค่ะ`
-          : `รวบรวมข้อมูลทั้งหมด ${totalAllRecords} รายการเข้า Google Sheet เดียวกันแล้ว (เช็คอินเด็ก ${state.logs.length} · เพิ่มเติมเด็ก ${state.kidExtraRecords.length} · เข้า–ออกงาน ${state.caregiverLogs.length} · แจ้งลา ${state.caregiverLeaves.length}${
+          : `รวบรวมข้อมูลทั้งหมด ${totalAllRecords} รายการเข้า Google Sheet เดียวกันแล้ว (เช็คอินเด็ก ${state.logs.length} · เพิ่มเติมเด็ก ${state.kidExtraRecords.length} · เข้า–ออกงาน ${state.caregiverLogs.length} · แจ้งลา ${state.caregiverLeaves.length} · นอกเวลางาน ${state.offHoursLogs.length + state.offHoursSummaries.length}${
               photosSaved > 0 ? ` · ภาพ ${photosSaved} รูป` : ''
             })`;
         setSheetStatusMessage({
@@ -1647,17 +1912,23 @@ export default function App() {
       kidExtras: unsyncedExtras.length > 0 ? unsyncedExtras : state.kidExtraRecords,
       caregiverLogs: unsyncedCg.length > 0 ? unsyncedCg : state.caregiverLogs,
       caregiverLeaves: allLeaves,
+      offHoursLogs: unsyncedOffHours.length > 0 ? unsyncedOffHours : state.offHoursLogs,
+      offHoursSummaries:
+        unsyncedOffHoursSummaries.length > 0
+          ? unsyncedOffHoursSummaries
+          : state.offHoursSummaries,
     });
 
     setSheetConfirmRequest({
       title: 'ยืนยันรวมข้อมูลทั้งหมดเข้า Google Sheet เดียวกัน',
-      description: 'ระบบจะอัปเดตข้อมูลเด็ก พี่เลี้ยง และแจ้งลางาน ลงในไฟล์ Google Sheet กลางไฟล์เดียวกัน (5 แท็บ)',
+      description: 'ระบบจะอัปเดตข้อมูลเด็ก พี่เลี้ยง แจ้งลางาน และนอกเวลางาน ลงในไฟล์ Google Sheet กลางไฟล์เดียวกัน (6 แท็บ)',
       details: [
         `แท็บรวม "${SHEET_TAB_UNIFIED}": ${unifiedRows.length} รายการ`,
         `แท็บ "${SHEET_TAB_KIDS}": เพิ่มใหม่ ${unsyncedKids.length} รายการ`,
         `แท็บ "${SHEET_TAB_KID_EXTRAS}": เพิ่มใหม่ ${unsyncedExtras.length} รายการ`,
         `แท็บ "${SHEET_TAB_CAREGIVERS}": เพิ่มใหม่ ${unsyncedCg.length} รายการ`,
         `แท็บ "${SHEET_TAB_CAREGIVER_LEAVES}": ${allLeaves.length} รายการ`,
+        `แท็บ "${SHEET_TAB_OFF_HOURS}": เพิ่มใหม่ ${unsyncedOffHours.length + unsyncedOffHoursSummaries.length} รายการ`,
       ],
       confirmLabel: 'ยืนยันส่งเข้า Google Sheet เดียวกัน',
       onConfirm: async () => {
@@ -1676,6 +1947,15 @@ export default function App() {
           if (allLeaves.length > 0) {
             await appendCaregiverLeavesToGoogleSheet(state.settings.googleSheetId, allLeaves);
           }
+          if (unsyncedOffHours.length > 0) {
+            await appendOffHoursLogsToGoogleSheet(state.settings.googleSheetId, unsyncedOffHours);
+          }
+          if (unsyncedOffHoursSummaries.length > 0) {
+            await appendOffHoursDailySummariesToGoogleSheet(
+              state.settings.googleSheetId,
+              unsyncedOffHoursSummaries
+            );
+          }
           if (unifiedRows.length > 0) {
             await appendUnifiedRecordsToGoogleSheet(state.settings.googleSheetId, unifiedRows);
           }
@@ -1688,10 +1968,20 @@ export default function App() {
             caregiverLogs: prev.caregiverLogs.map((l) =>
               cgIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
             ),
+            offHoursLogs: prev.offHoursLogs.map((l) =>
+              offHoursIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
+            ),
+            offHoursSummaries: prev.offHoursSummaries.map((s) =>
+              offHoursSummaryIdSet.has(s.id) ? { ...s, sheetSynced: true } : s
+            ),
           }));
           unsyncedKids.forEach((l) => void markCheckInLogSheetSyncedInCloud(l.id));
           unsyncedExtras.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
           unsyncedCg.forEach((c) => void markCaregiverLogSheetSyncedInCloud(c.id));
+          unsyncedOffHours.forEach((o) => void markOffHoursLogSheetSyncedInCloud(o.id));
+          unsyncedOffHoursSummaries.forEach(
+            (s) => void markOffHoursDailySummarySheetSyncedInCloud(s.id)
+          );
 
           setSheetStatusMessage({
             type: 'success',
@@ -1714,6 +2004,8 @@ export default function App() {
     state.kidExtraRecords,
     state.caregiverLogs,
     state.caregiverLeaves,
+    state.offHoursLogs,
+    state.offHoursSummaries,
     hasZeroLoginWebhook,
     state.settings.googleSheetWebhookUrl,
     state.settings.googleSheetId,
@@ -1923,6 +2215,319 @@ export default function App() {
     setToastMessage('ลบรายการบันทึกเพิ่มเติมเรียบร้อยแล้ว');
   }, []);
 
+  const activeOffHoursCount = useMemo(
+    () => state.offHoursLogs.filter((l) => l.status === 'active').length,
+    [state.offHoursLogs]
+  );
+
+  const handleCreateOffHoursOtp = useCallback(
+    (role: 'admin' | 'creator'): OffHoursOtp => {
+      const realNowMs = Date.now() + internetTimeOffsetMs;
+      const excludedPins = [
+        state.settings.adminPin,
+        CREATOR_DEFAULT_PIN,
+        ...state.members.map((m) => m.pin),
+        ...state.caregivers.map((c) => c.pin),
+        ...state.offHoursOtps
+          .filter((o) => !o.used && realNowMs <= o.expiresAtMs)
+          .map((o) => o.code),
+      ];
+      const code = generateSafeFourDigitOtp(excludedPins);
+      const newOtp: OffHoursOtp = {
+        id: `ohotp-${realNowMs}-${Math.random().toString(36).slice(2, 6)}`,
+        code,
+        issuedByRole: role,
+        createdAtMs: realNowMs,
+        expiresAtMs: realNowMs + OFF_HOURS_OTP_TTL_MS,
+        used: false,
+      };
+      setState((prev) => ({
+        ...prev,
+        offHoursOtps: [newOtp, ...prev.offHoursOtps].slice(0, 20),
+      }));
+      void saveOffHoursOtpToCloud(newOtp);
+      setToastMessage(
+        `สุ่มเลข 4 ตัวนอกเวลางาน: ${code} (ใช้ได้ 1 ครั้ง ถึงเวลา ${formatTimeFromMs(newOtp.expiresAtMs)} น.)`
+      );
+      return newOtp;
+    },
+    [
+      internetTimeOffsetMs,
+      state.settings.adminPin,
+      state.members,
+      state.caregivers,
+      state.offHoursOtps,
+    ]
+  );
+
+  const handleConsumeOffHoursOtp = useCallback(
+    (otpId: string, usedByName: string, usedAtMs: number) => {
+      setState((prev) => ({
+        ...prev,
+        offHoursOtps: prev.offHoursOtps.map((o) =>
+          o.id === otpId ? { ...o, used: true, usedByName, usedAtMs } : o
+        ),
+      }));
+      void markOffHoursOtpUsedInCloud(otpId, usedByName, usedAtMs);
+    },
+    []
+  );
+
+  const handleDeleteOffHoursOtp = useCallback((otpId: string) => {
+    setState((prev) => ({
+      ...prev,
+      offHoursOtps: prev.offHoursOtps.filter((o) => o.id !== otpId),
+    }));
+    void deleteOffHoursOtpFromCloud(otpId);
+    setToastMessage('ลบเลขสุ่ม 4 ตัวเรียบร้อยแล้ว');
+  }, []);
+
+  const handleAddOffHoursLog = useCallback(
+    async (payload: OffHoursSubmissionPayload) => {
+      const effectiveNowMs = getEffectiveTimestampMs(clock);
+      const photoThumb = payload.photoDataUrl
+        ? await createLogPhotoThumbnail(payload.photoDataUrl, 240)
+        : undefined;
+      const sheetPhotoDataUrl = payload.photoDataUrl
+        ? await createSheetPhotoDataUrl(payload.photoDataUrl, 600)
+        : undefined;
+
+      const logId = `ohlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const isSingle = payload.mode === 'single_completed';
+      const newLog: OffHoursLog = {
+        id: logId,
+        personRole: payload.personRole,
+        personId: payload.personId,
+        personName: payload.personName,
+        dateKey: clock.dateKey,
+        startTime: clock.timeString,
+        startMs: effectiveNowMs,
+        endTime: isSingle ? clock.timeString : undefined,
+        endMs: isSingle ? effectiveNowMs : undefined,
+        durationMinutes: isSingle ? 0 : undefined,
+        status: isSingle ? 'completed' : 'active',
+        reason: payload.reason,
+        note: payload.note,
+        authMethod: payload.authMethod,
+        authOtpCode: payload.authOtpCode,
+        authorizedByRole: payload.authorizedByRole,
+        verificationMethod: payload.verificationMethod,
+        photoDataUrl: photoThumb || undefined,
+        sheetSynced: false,
+        createdAtIso: new Date(Date.now() + internetTimeOffsetMs).toISOString(),
+      };
+
+      setState((prev) => {
+        let photoCount = newLog.photoDataUrl ? 1 : 0;
+        const prunedPrev = prev.offHoursLogs.map((existing) => {
+          if (!existing.photoDataUrl) return existing;
+          photoCount += 1;
+          if (photoCount > 20) {
+            const { photoDataUrl: _drop, ...rest } = existing;
+            return rest;
+          }
+          return existing;
+        });
+        return {
+          ...prev,
+          offHoursLogs: [newLog, ...prunedPrev],
+        };
+      });
+
+      void saveOffHoursLogToCloud(newLog);
+      setToastMessage(
+        isSingle
+          ? `บันทึกนอกเวลางานของ ${payload.personName} (${clock.timeString} น.) เรียบร้อยแล้ว`
+          : `เริ่มปฏิบัติงานนอกเวลางาน: ${payload.personName} เวลา ${clock.timeString} น.`
+      );
+
+      if (hasZeroLoginWebhook) {
+        void pushOffHoursLogsViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          [newLog],
+          sheetPhotoDataUrl ? { [logId]: sheetPhotoDataUrl } : undefined
+        ).then((res) => {
+          if (res.ok) {
+            setState((prev) => ({
+              ...prev,
+              offHoursLogs: prev.offHoursLogs.map((l) =>
+                l.id === logId ? { ...l, sheetSynced: true } : l
+              ),
+            }));
+            void markOffHoursLogSheetSyncedInCloud(logId);
+          }
+        });
+      }
+    },
+    [
+      clock,
+      internetTimeOffsetMs,
+      hasZeroLoginWebhook,
+      state.settings.googleSheetWebhookUrl,
+    ]
+  );
+
+  const handleCompleteOffHoursLog = useCallback(
+    async (logId: string, note?: string, photoDataUrl?: string) => {
+      const target = state.offHoursLogs.find((l) => l.id === logId);
+      if (!target || target.status === 'completed') return;
+
+      const effectiveNowMs = getEffectiveTimestampMs(clock);
+      const durationMinutes = Math.max(0, Math.round((effectiveNowMs - target.startMs) / 60000));
+      const photoThumb = photoDataUrl
+        ? await createLogPhotoThumbnail(photoDataUrl, 240)
+        : undefined;
+      const sheetPhotoDataUrl = photoDataUrl
+        ? await createSheetPhotoDataUrl(photoDataUrl, 600)
+        : undefined;
+      const mergedNote =
+        note && note.trim()
+          ? target.note
+            ? `${target.note} · ${note.trim()}`
+            : note.trim()
+          : target.note;
+
+      const completedRow: OffHoursLog = {
+        ...target,
+        status: 'completed',
+        endTime: clock.timeString,
+        endMs: effectiveNowMs,
+        durationMinutes,
+        note: mergedNote,
+        photoDataUrl: photoThumb || target.photoDataUrl,
+        verificationMethod: photoThumb ? 'camera' : target.verificationMethod,
+        sheetSynced: false,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        offHoursLogs: prev.offHoursLogs.map((l) => (l.id === logId ? completedRow : l)),
+      }));
+
+      void completeOffHoursLogInCloud(logId, {
+        endTime: clock.timeString,
+        endMs: effectiveNowMs,
+        durationMinutes,
+        note: mergedNote,
+      });
+
+      setToastMessage(
+        `บันทึกเสร็จสิ้นงานนอกเวลา: ${target.personName} (${clock.timeString} น.) เรียบร้อยแล้ว`
+      );
+
+      if (hasZeroLoginWebhook) {
+        void pushOffHoursLogsViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          [completedRow],
+          sheetPhotoDataUrl ? { [logId]: sheetPhotoDataUrl } : undefined
+        ).then((res) => {
+          if (res.ok) {
+            setState((prev) => ({
+              ...prev,
+              offHoursLogs: prev.offHoursLogs.map((l) =>
+                l.id === logId ? { ...l, sheetSynced: true } : l
+              ),
+            }));
+            void markOffHoursLogSheetSyncedInCloud(logId);
+          }
+        });
+      }
+    },
+    [
+      state.offHoursLogs,
+      clock,
+      hasZeroLoginWebhook,
+      state.settings.googleSheetWebhookUrl,
+    ]
+  );
+
+  const handleDeleteOffHoursLog = useCallback((logId: string) => {
+    setState((prev) => ({
+      ...prev,
+      offHoursLogs: prev.offHoursLogs.filter((l) => l.id !== logId),
+    }));
+    void deleteOffHoursLogFromCloud(logId);
+    setToastMessage('ลบบันทึกนอกเวลางานเรียบร้อยแล้ว');
+  }, []);
+
+  const handleLockOffHoursDailySummary = useCallback(
+    async (payload: OffHoursSummaryLockPayload) => {
+      const realNowMs = Date.now() + internetTimeOffsetMs;
+      const summaryId = buildOffHoursDailySummaryId(
+        payload.dateKey,
+        payload.personRole,
+        payload.personName,
+        payload.personId
+      );
+      const existing = state.offHoursSummaries.find((s) => s.id === summaryId);
+      const summaryRecord: OffHoursDailySummary = {
+        id: summaryId,
+        dateKey: payload.dateKey,
+        personRole: payload.personRole,
+        personId: payload.personId,
+        personName: payload.personName,
+        sessionCount: payload.sessionIds.length,
+        sessionIds: payload.sessionIds,
+        totalMinutes: payload.totalMinutes,
+        lockedTime: clock.timeString,
+        lockedAtMs: realNowMs,
+        authMethod: payload.authMethod,
+        authOtpCode: payload.authOtpCode,
+        authorizedByRole: payload.authorizedByRole,
+        note: payload.note,
+        sheetSynced: false,
+        createdAtIso: existing?.createdAtIso || new Date(realNowMs).toISOString(),
+      };
+
+      setState((prev) => {
+        const filtered = prev.offHoursSummaries.filter((s) => s.id !== summaryId);
+        return {
+          ...prev,
+          offHoursSummaries: [summaryRecord, ...filtered].sort(
+            (a, b) => b.lockedAtMs - a.lockedAtMs
+          ),
+        };
+      });
+
+      void saveOffHoursDailySummaryToCloud(summaryRecord);
+      setToastMessage(
+        `สรุปเวลาเพื่อยึดค่าประจำวัน: ${payload.personName} (${payload.sessionIds.length} รอบ · รวม ${formatDurationThai(payload.totalMinutes * 60000)})`
+      );
+
+      if (hasZeroLoginWebhook) {
+        void pushOffHoursDailySummariesViaWebhook(state.settings.googleSheetWebhookUrl, [
+          summaryRecord,
+        ]).then((res) => {
+          if (res.ok) {
+            setState((prev) => ({
+              ...prev,
+              offHoursSummaries: prev.offHoursSummaries.map((s) =>
+                s.id === summaryId ? { ...s, sheetSynced: true } : s
+              ),
+            }));
+            void markOffHoursDailySummarySheetSyncedInCloud(summaryId);
+          }
+        });
+      }
+    },
+    [
+      internetTimeOffsetMs,
+      state.offHoursSummaries,
+      clock.timeString,
+      hasZeroLoginWebhook,
+      state.settings.googleSheetWebhookUrl,
+    ]
+  );
+
+  const handleDeleteOffHoursDailySummary = useCallback((summaryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      offHoursSummaries: prev.offHoursSummaries.filter((s) => s.id !== summaryId),
+    }));
+    void deleteOffHoursDailySummaryFromCloud(summaryId);
+    setToastMessage('ลบสรุปเวลายึดค่าเรียบร้อยแล้ว');
+  }, []);
+
   const appContent = (
     <>
       {isAdminView ? (
@@ -1959,7 +2564,10 @@ export default function App() {
           onUpdateFaq={handleUpdateFaq}
           onDeleteFaq={handleDeleteFaq}
           onUpdateCaregiver={handleUpdateCaregiver}
-          onForceClockOutCaregiver={(logId) => void handleCaregiverClockOut(logId)}
+          onToggleCaregiverEarlyUnlock={handleToggleCaregiverEarlyUnlock}
+          onForceClockOutCaregiver={(logId) =>
+            void handleCaregiverClockOut(logId, undefined, { isAdminOverride: true })
+          }
           onDeleteCaregiverLog={handleDeleteCaregiverLog}
           onClearCaregiverLogs={handleClearCaregiverLogs}
           onAddCaregiverLeave={handleAddCaregiverLeave}
@@ -1983,6 +2591,17 @@ export default function App() {
           onRequestSyncCaregiverLeaves={handleRequestSyncCaregiverLeaves}
           onRequestSyncBoth={handleRequestSyncBothToSheet}
           adminRole={adminAccountRole}
+          offHoursLogs={state.offHoursLogs}
+          offHoursSummaries={state.offHoursSummaries}
+          offHoursOtps={state.offHoursOtps}
+          internetTimeOffsetMs={internetTimeOffsetMs}
+          onCreateOffHoursOtp={handleCreateOffHoursOtp}
+          onDeleteOffHoursOtp={handleDeleteOffHoursOtp}
+          onCompleteOffHoursLog={(logId, note) => void handleCompleteOffHoursLog(logId, note)}
+          onDeleteOffHoursLog={handleDeleteOffHoursLog}
+          onLockOffHoursSummary={(payload) => void handleLockOffHoursDailySummary(payload)}
+          onDeleteOffHoursSummary={handleDeleteOffHoursDailySummary}
+          onOpenOffHours={() => setOffHoursOpen(true)}
         />
       ) : (
         /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = announcement + action buttons) */
@@ -2067,6 +2686,7 @@ export default function App() {
             onClockIn={handleCaregiverClockIn}
             onClockOut={handleCaregiverClockOut}
             onUpdateCaregiver={handleUpdateCaregiver}
+            onToggleCaregiverEarlyUnlock={handleToggleCaregiverEarlyUnlock}
             onDeleteCaregiverLog={handleDeleteCaregiverLog}
             onClearCaregiverLogs={handleClearCaregiverLogs}
             onAddCaregiverLeave={handleAddCaregiverLeave}
@@ -2079,6 +2699,11 @@ export default function App() {
             onGoogleSignIn={() => void handleGoogleSignIn()}
             onRequestCreateSheet={handleRequestCreateSheet}
             onRequestSyncCaregivers={handleRequestSyncCaregiverLogs}
+            activeOffHoursCount={activeOffHoursCount}
+            onOpenOffHours={() => {
+              setCaregiverModalOpen(false);
+              setOffHoursOpen(true);
+            }}
           />
 
           {/* Step-by-Step Name Picker + 4-Digit PIN or Camera Verification Modal */}
@@ -2226,6 +2851,27 @@ export default function App() {
         isAdminMode={isAdminView}
         onClose={() => setBirthdayModalCakeKey(null)}
         onSaveCake={handleSaveBirthdayCake}
+      />
+
+      {/* Off-Hours Work/Driving Modal (Accessible from Caregiver Hub & Caregiver Settings) */}
+      <OffHoursModal
+        open={offHoursOpen}
+        members={state.members}
+        caregivers={state.caregivers}
+        offHoursLogs={state.offHoursLogs}
+        offHoursSummaries={state.offHoursSummaries}
+        offHoursOtps={state.offHoursOtps}
+        clock={clock}
+        settings={state.settings}
+        internetTimeOffsetMs={internetTimeOffsetMs}
+        internetTimeSynced={internetTimeSynced}
+        onClose={() => setOffHoursOpen(false)}
+        onAddOffHoursLog={handleAddOffHoursLog}
+        onCompleteOffHoursLog={handleCompleteOffHoursLog}
+        onLockDailySummary={handleLockOffHoursDailySummary}
+        onCreateOtp={handleCreateOffHoursOtp}
+        onConsumeOtp={handleConsumeOffHoursOtp}
+        onDeleteOtp={handleDeleteOffHoursOtp}
       />
 
       {/* Mandatory Explicit Confirmation Modal for all Google Sheets Create / Write actions */}

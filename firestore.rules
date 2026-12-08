@@ -91,6 +91,8 @@ service cloud.firestore {
           'cameraFrameStyle',
           'caregiverWeekendSchoolDay',
           'caregiverRequirePin',
+          'caregiverEarlyUnlockDateKey',
+          'caregiverEarlyUnlockIds',
           'googleSheetTitle',
           'googleSheetUrl',
           'googleSheetWebhookUrl',
@@ -111,6 +113,8 @@ service cloud.firestore {
         && data.cameraFrameStyle in ['bear_pink', 'lemon_cream', 'sky_mint']
         && data.caregiverWeekendSchoolDay is bool
         && data.caregiverRequirePin is bool
+        && isOptionalString(data, 'caregiverEarlyUnlockDateKey', 10)
+        && (!('caregiverEarlyUnlockIds' in data) || (data.caregiverEarlyUnlockIds is list && data.caregiverEarlyUnlockIds.size() <= 20 && (data.caregiverEarlyUnlockIds.size() == 0 || data.caregiverEarlyUnlockIds[0] is string)))
         && isOptionalString(data, 'googleSheetTitle', 120)
         && isOptionalString(data, 'googleSheetUrl', 300)
         && isOptionalString(data, 'googleSheetWebhookUrl', 300)
@@ -500,6 +504,163 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOffHoursLog(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'personRole',
+          'personName',
+          'dateKey',
+          'startTime',
+          'startMs',
+          'status',
+          'reason',
+          'authMethod',
+          'authorizedByRole',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'personRole',
+          'personId',
+          'personName',
+          'dateKey',
+          'startTime',
+          'startMs',
+          'endTime',
+          'endMs',
+          'durationMinutes',
+          'status',
+          'reason',
+          'note',
+          'authMethod',
+          'authOtpCode',
+          'authorizedByRole',
+          'verificationMethod',
+          'sheetSynced',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.personRole in ['driver', 'caregiver', 'member', 'other']
+        && isOptionalString(data, 'personId', 64)
+        && data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 60
+        && isValidDateKey(data.dateKey)
+        && isValidTimeHHMM(data.startTime)
+        && data.startMs is number && data.startMs > 0
+        && isOptionalString(data, 'endTime', 8)
+        && isOptionalNumber(data, 'endMs')
+        && (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 2880))
+        && data.status in ['active', 'completed']
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 160
+        && isOptionalString(data, 'note', 200)
+        && data.authMethod in ['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp']
+        && (!('authOtpCode' in data) || isValidPin(data.authOtpCode))
+        && data.authorizedByRole in ['admin', 'creator']
+        && (!('verificationMethod' in data) || data.verificationMethod in ['pin', 'camera'])
+        && isOptionalBool(data, 'sheetSynced')
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOffHoursOtp(data, otpId) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'issuedByRole',
+          'createdAtMs',
+          'expiresAtMs',
+          'used',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'code',
+          'issuedByRole',
+          'createdAtMs',
+          'expiresAtMs',
+          'used',
+          'usedByName',
+          'usedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == otpId
+        && isValidId(data.id)
+        && isValidPin(data.code)
+        && data.issuedByRole in ['admin', 'creator']
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.expiresAtMs is number && data.expiresAtMs >= data.createdAtMs
+        && data.used is bool
+        && isOptionalString(data, 'usedByName', 60)
+        && (!('usedAtMs' in data) || (data.usedAtMs is number && data.usedAtMs >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOffHoursDailySummary(data, summaryId) {
+      return data.keys().hasAll([
+          'id',
+          'dateKey',
+          'personRole',
+          'personName',
+          'sessionCount',
+          'sessionIds',
+          'totalMinutes',
+          'lockedTime',
+          'lockedAtMs',
+          'authMethod',
+          'authorizedByRole',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'dateKey',
+          'personRole',
+          'personId',
+          'personName',
+          'sessionCount',
+          'sessionIds',
+          'totalMinutes',
+          'lockedTime',
+          'lockedAtMs',
+          'authMethod',
+          'authOtpCode',
+          'authorizedByRole',
+          'note',
+          'sheetSynced',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == summaryId
+        && isValidId(data.id)
+        && isValidDateKey(data.dateKey)
+        && data.personRole in ['driver', 'caregiver', 'member', 'other']
+        && isOptionalString(data, 'personId', 64)
+        && data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 60
+        && data.sessionCount is number && data.sessionCount >= 1 && data.sessionCount <= 100
+        && data.sessionIds is list && data.sessionIds.size() >= 1 && data.sessionIds.size() <= 100 && data.sessionIds[0] is string
+        && data.totalMinutes is number && data.totalMinutes >= 0 && data.totalMinutes <= 2880
+        && isValidTimeHHMM(data.lockedTime)
+        && data.lockedAtMs is number && data.lockedAtMs > 0
+        && data.authMethod in ['admin_pin', 'creator_pin', 'admin_otp', 'creator_otp']
+        && (!('authOtpCode' in data) || isValidPin(data.authOtpCode))
+        && data.authorizedByRole in ['admin', 'creator']
+        && isOptionalString(data, 'note', 200)
+        && isOptionalBool(data, 'sheetSynced')
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Admin Allowlist Collection
     // -------------------------------------------------------------------------
@@ -535,6 +696,8 @@ service cloud.firestore {
             'cameraFrameStyle',
             'caregiverWeekendSchoolDay',
             'caregiverRequirePin',
+            'caregiverEarlyUnlockDateKey',
+            'caregiverEarlyUnlockIds',
             'googleSheetTitle',
             'googleSheetUrl',
             'googleSheetWebhookUrl',
@@ -787,6 +950,114 @@ service cloud.firestore {
             ])
           );
         allow delete: if isHouseWorkspace(householdId) && isValidId(recordId);
+      }
+
+      match /offHoursLogs/{logId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(logId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(logId)
+          && isValidOffHoursLog(incoming(), logId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(logId)
+          && isValidOffHoursLog(incoming(), logId)
+          && incoming().id == existing().id
+          && incoming().startMs == existing().startMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || (
+              existing().status == 'active'
+              && incoming().status == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'endTime',
+                'endMs',
+                'durationMinutes',
+                'note',
+                'sheetSynced',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly(['sheetSynced', 'updatedAt'])
+            )
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(logId);
+      }
+
+      match /offHoursOtps/{otpId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(otpId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(otpId)
+          && isValidOffHoursOtp(incoming(), otpId)
+          && incoming().used == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(otpId)
+          && isValidOffHoursOtp(incoming(), otpId)
+          && incoming().id == existing().id
+          && incoming().code == existing().code
+          && incoming().issuedByRole == existing().issuedByRole
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().expiresAtMs == existing().expiresAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || (
+              existing().used == false
+              && incoming().used == true
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'used',
+                'usedByName',
+                'usedAtMs',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(otpId);
+      }
+
+      match /offHoursSummaries/{summaryId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(summaryId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(summaryId)
+          && isValidOffHoursDailySummary(incoming(), summaryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(summaryId)
+          && isValidOffHoursDailySummary(incoming(), summaryId)
+          && incoming().id == existing().id
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'sessionCount',
+              'sessionIds',
+              'totalMinutes',
+              'lockedTime',
+              'lockedAtMs',
+              'authMethod',
+              'authOtpCode',
+              'authorizedByRole',
+              'note',
+              'sheetSynced',
+              'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['sheetSynced', 'updatedAt'])
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(summaryId);
       }
     }
   }

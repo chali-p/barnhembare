@@ -16,6 +16,10 @@ import {
   CheckInLog,
   KidExtraCategory,
   KidExtraRecord,
+  OffHoursAuthMethod,
+  OffHoursDailySummary,
+  OffHoursLog,
+  OffHoursPersonRole,
 } from '../types/routine';
 import { CAREGIVER_SHIFTS } from '../utils/caregiverSchedule';
 
@@ -26,6 +30,7 @@ export const SHEET_TAB_KIDS = 'บันทึกเช็คอินเด็�
 export const SHEET_TAB_KID_EXTRAS = 'บันทึกเพิ่มเติมเด็ก';
 export const SHEET_TAB_CAREGIVERS = 'เข้า-ออกงานพี่เลี้ยง';
 export const SHEET_TAB_CAREGIVER_LEAVES = 'แจ้งลางานพี่เลี้ยง';
+export const SHEET_TAB_OFF_HOURS = 'นอกเวลางาน';
 
 const UNIFIED_HEADERS = [
   'วันที่',
@@ -240,6 +245,12 @@ export async function createBaanNongMeeSpreadsheet(
             gridProperties: { frozenRowCount: 1 },
           },
         },
+        {
+          properties: {
+            title: SHEET_TAB_OFF_HOURS,
+            gridProperties: { frozenRowCount: 1 },
+          },
+        },
       ],
     }),
   });
@@ -247,7 +258,7 @@ export async function createBaanNongMeeSpreadsheet(
   const spreadsheetId = created.spreadsheetId;
   const spreadsheetUrl = created.spreadsheetUrl || buildSpreadsheetUrl(spreadsheetId);
 
-  // Write header rows to all 5 tabs inside the single unified spreadsheet
+  // Write header rows to all tabs inside the single unified spreadsheet
   await sheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
     {
@@ -274,6 +285,10 @@ export async function createBaanNongMeeSpreadsheet(
           {
             range: `'${SHEET_TAB_CAREGIVER_LEAVES}'!A1:L1`,
             values: [CAREGIVER_LEAVE_HEADERS],
+          },
+          {
+            range: `'${SHEET_TAB_OFF_HOURS}'!A1:M1`,
+            values: [OFF_HOURS_HEADERS],
           },
         ],
       }),
@@ -745,11 +760,186 @@ export async function appendUnifiedRecordsToGoogleSheet(
   return rows.length;
 }
 
+const OFF_HOURS_HEADERS = [
+  'วันที่',
+  'ผู้ปฏิบัติงาน',
+  'บทบาท',
+  'เวลาเริ่ม',
+  'เวลาเสร็จ',
+  'รวมเวลา (นาที)',
+  'สถานะ',
+  'งาน / เหตุผล',
+  'วิธียืนยันสิทธิ์',
+  'ผู้อนุมัติ / เลขสุ่ม 4 ตัว',
+  'ภาพถ่าย',
+  'หมายเหตุ',
+  'รหัสอ้างอิง',
+];
+
+const OFF_HOURS_ROLE_THAI: Record<OffHoursPersonRole, string> = {
+  driver: 'คนขับรถ',
+  caregiver: 'พี่เลี้ยง',
+  member: 'สมาชิก/เด็ก',
+  other: 'อื่นๆ',
+};
+
+const OFF_HOURS_AUTH_THAI: Record<OffHoursAuthMethod, string> = {
+  admin_pin: 'รหัส PIN ผู้จัดการ',
+  creator_pin: 'รหัส PIN ผู้สร้าง',
+  admin_otp: 'เลขสุ่ม 4 ตัว (ผู้จัดการ)',
+  creator_otp: 'เลขสุ่ม 4 ตัว (ผู้สร้าง)',
+};
+
+function formatOffHoursDetailRow(log: OffHoursLog): (string | number)[] {
+  const roleLabel = OFF_HOURS_ROLE_THAI[log.personRole] || log.personRole;
+  const authLabel = OFF_HOURS_AUTH_THAI[log.authMethod] || log.authMethod;
+  const approverText =
+    log.authOtpCode && (log.authMethod === 'admin_otp' || log.authMethod === 'creator_otp')
+      ? `${log.authorizedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ'} (รหัส ${log.authOtpCode})`
+      : log.authorizedByRole === 'creator'
+      ? 'ผู้สร้าง'
+      : 'ผู้จัดการ';
+
+  return [
+    log.dateKey,
+    log.personName,
+    roleLabel,
+    `${log.startTime} น.`,
+    log.endTime ? `${log.endTime} น.` : '-',
+    typeof log.durationMinutes === 'number' ? log.durationMinutes : '',
+    log.status === 'active' ? 'กำลังปฏิบัติงาน' : 'เสร็จสิ้นแล้ว',
+    log.reason,
+    `${authLabel}${log.verificationMethod === 'camera' ? ' + กล้อง barnhem' : ''}`,
+    approverText,
+    log.photoDataUrl ? 'มีภาพถ่าย' : '-',
+    log.note ?? '',
+    log.id,
+  ];
+}
+
+function formatUnifiedOffHoursRow(log: OffHoursLog): (string | number)[] {
+  const roleLabel = OFF_HOURS_ROLE_THAI[log.personRole] || log.personRole;
+  const authLabel = OFF_HOURS_AUTH_THAI[log.authMethod] || log.authMethod;
+  const timeInfo = log.endTime
+    ? `เริ่ม ${log.startTime} น. · เสร็จ ${log.endTime} น.${
+        typeof log.durationMinutes === 'number'
+          ? ` (${Math.floor(log.durationMinutes / 60)} ชม. ${log.durationMinutes % 60} น.)`
+          : ''
+      }`
+    : `เริ่มนอกเวลา ${log.startTime} น.`;
+
+  return [
+    log.dateKey,
+    `${log.startTime} น.`,
+    `นอกเวลางาน (${roleLabel})`,
+    'นอกเวลางาน',
+    log.personName,
+    log.reason,
+    `${timeInfo}${log.note ? ` · ${log.note}` : ''}`,
+    typeof log.durationMinutes === 'number' ? `${log.durationMinutes} นาที` : '-',
+    log.status === 'active' ? 'กำลังปฏิบัติงาน' : 'เสร็จสิ้นแล้ว',
+    `${authLabel}${log.authOtpCode ? ` (${log.authOtpCode})` : ''}`,
+    log.photoDataUrl ? 'มีภาพถ่าย' : '-',
+    `offhours:${log.id}`,
+  ];
+}
+
+export async function appendOffHoursLogsToGoogleSheet(
+  spreadsheetId: string,
+  logs: OffHoursLog[]
+): Promise<number> {
+  if (logs.length === 0) return 0;
+  await ensureSheetTabWithHeaders(spreadsheetId, SHEET_TAB_OFF_HOURS, OFF_HOURS_HEADERS);
+  const values = logs.map(formatOffHoursDetailRow);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+      `'${SHEET_TAB_OFF_HOURS}'!A1`
+    )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ values }),
+    }
+  );
+  return values.length;
+}
+
+function formatOffHoursSummaryDetailRow(sum: OffHoursDailySummary): (string | number)[] {
+  const roleLabel = OFF_HOURS_ROLE_THAI[sum.personRole] || sum.personRole;
+  const authLabel = OFF_HOURS_AUTH_THAI[sum.authMethod] || sum.authMethod;
+  const approverText =
+    sum.authOtpCode && (sum.authMethod === 'admin_otp' || sum.authMethod === 'creator_otp')
+      ? `${sum.authorizedByRole === 'creator' ? 'ผู้สร้าง' : 'ผู้จัดการ'} (รหัส ${sum.authOtpCode})`
+      : sum.authorizedByRole === 'creator'
+      ? 'ผู้สร้าง'
+      : 'ผู้จัดการ';
+  const hrs = Math.floor(sum.totalMinutes / 60);
+  const mins = sum.totalMinutes % 60;
+
+  return [
+    sum.dateKey,
+    sum.personName,
+    roleLabel,
+    `สรุป ${sum.sessionCount} รอบ`,
+    `ยึดค่า ${sum.lockedTime} น.`,
+    sum.totalMinutes,
+    `สรุปเวลายึดค่าแล้ว (${hrs} ชม. ${mins} น.)`,
+    `สรุปเวลานอกเวลางานประจำวัน (${sum.sessionCount} รอบ)`,
+    authLabel,
+    approverText,
+    '-',
+    sum.note ?? '',
+    sum.id,
+  ];
+}
+
+function formatUnifiedOffHoursSummaryRow(sum: OffHoursDailySummary): (string | number)[] {
+  const roleLabel = OFF_HOURS_ROLE_THAI[sum.personRole] || sum.personRole;
+  const authLabel = OFF_HOURS_AUTH_THAI[sum.authMethod] || sum.authMethod;
+  const hrs = Math.floor(sum.totalMinutes / 60);
+  const mins = sum.totalMinutes % 60;
+
+  return [
+    sum.dateKey,
+    `${sum.lockedTime} น.`,
+    `สรุปนอกเวลางาน (${roleLabel})`,
+    'สรุปเวลายึดค่าประจำวัน',
+    sum.personName,
+    `สรุป ${sum.sessionCount} รอบ (${hrs} ชม. ${mins} น.)`,
+    `ยึดค่าเวลา ${sum.lockedTime} น.${sum.note ? ` · ${sum.note}` : ''}`,
+    `${sum.totalMinutes} นาที`,
+    'สรุปเวลายึดค่าแล้ว',
+    `${authLabel}${sum.authOtpCode ? ` (${sum.authOtpCode})` : ''}`,
+    '-',
+    `ohsum:${sum.id}`,
+  ];
+}
+
+export async function appendOffHoursDailySummariesToGoogleSheet(
+  spreadsheetId: string,
+  summaries: OffHoursDailySummary[]
+): Promise<number> {
+  if (summaries.length === 0) return 0;
+  await ensureSheetTabWithHeaders(spreadsheetId, SHEET_TAB_OFF_HOURS, OFF_HOURS_HEADERS);
+  const values = summaries.map(formatOffHoursSummaryDetailRow);
+  await sheetsFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+      `'${SHEET_TAB_OFF_HOURS}'!A1`
+    )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ values }),
+    }
+  );
+  return values.length;
+}
+
 export function buildAllUnifiedRows(data: {
   kidLogs: CheckInLog[];
   kidExtras: KidExtraRecord[];
   caregiverLogs: CaregiverShiftLog[];
   caregiverLeaves: CaregiverLeaveRequest[];
+  offHoursLogs?: OffHoursLog[];
+  offHoursSummaries?: OffHoursDailySummary[];
 }): (string | number)[][] {
   const combined: { sortKey: string; row: (string | number)[] }[] = [];
   data.kidLogs.forEach((l) =>
@@ -774,6 +964,18 @@ export function buildAllUnifiedRows(data: {
     combined.push({
       sortKey: `${lv.startDate}T00:00`,
       row: formatUnifiedCaregiverLeaveRow(lv),
+    })
+  );
+  (data.offHoursLogs ?? []).forEach((oh) =>
+    combined.push({
+      sortKey: `${oh.dateKey}T${oh.startTime}`,
+      row: formatUnifiedOffHoursRow(oh),
+    })
+  );
+  (data.offHoursSummaries ?? []).forEach((sum) =>
+    combined.push({
+      sortKey: `${sum.dateKey}T${sum.lockedTime}`,
+      row: formatUnifiedOffHoursSummaryRow(sum),
     })
   );
   combined.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
@@ -1141,8 +1343,102 @@ export async function pushCaregiverLeavesViaWebhook(
   }
 }
 
+export async function pushOffHoursLogsViaWebhook(
+  webhookUrl: string,
+  logs: OffHoursLog[],
+  fullPhotoByLogId?: Record<string, string>
+): Promise<SheetWebhookPushResult> {
+  if (logs.length === 0) return { ok: true, appended: 0, message: 'ไม่มีรายการนอกเวลางาน' };
+  const photos: SheetPhotoUploadItem[] = [];
+  logs.forEach((log, idx) => {
+    const photoUrl = fullPhotoByLogId?.[log.id] || log.photoDataUrl;
+    if (photoUrl && photoUrl.startsWith('data:image/')) {
+      photos.push({
+        rowIndex: idx,
+        columnIndex: 10, // Column K: ภาพถ่าย
+        fileName: `offhours_${log.dateKey}_${safeFileSegment(log.personName)}_${log.startTime.replace(':', '')}.jpg`,
+        dataUrl: photoUrl,
+      });
+    }
+  });
+
+  try {
+    const res = await fetch('/api/sheets/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        webhookUrl: webhookUrl.trim(),
+        tabName: SHEET_TAB_OFF_HOURS,
+        headers: OFF_HOURS_HEADERS,
+        rows: logs.map(formatOffHoursDetailRow),
+        photos,
+        mode: 'off_hours',
+        detailKeyColumnIndex: 12, // Column M: รหัสอ้างอิง
+        unifiedTabName: SHEET_TAB_UNIFIED,
+        unifiedHeaders: UNIFIED_HEADERS,
+        unifiedRows: logs.map(formatUnifiedOffHoursRow),
+        unifiedPhotoColumnIndex: 10,
+        unifiedKeyColumnIndex: 11,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SheetWebhookPushResult>;
+    return {
+      ok: Boolean(res.ok && data.ok),
+      appended: data.appended ?? 0,
+      photosSaved: data.photosSaved ?? 0,
+      scriptVersion: data.scriptVersion,
+      needsScriptUpdateForPhotos: Boolean(data.needsScriptUpdateForPhotos),
+      needsScriptUpdateForUnified: Boolean(data.needsScriptUpdateForUnified),
+      message: data.message || (res.ok ? 'ส่งข้อมูลนอกเวลางานแล้ว' : 'ส่งข้อมูลนอกเวลางานไม่สำเร็จ'),
+    };
+  } catch {
+    return { ok: false, appended: 0, message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ' };
+  }
+}
+
+export async function pushOffHoursDailySummariesViaWebhook(
+  webhookUrl: string,
+  summaries: OffHoursDailySummary[]
+): Promise<SheetWebhookPushResult> {
+  if (summaries.length === 0) return { ok: true, appended: 0, message: 'ไม่มีสรุปเวลายึดค่าใหม่' };
+  try {
+    const res = await fetch('/api/sheets/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        webhookUrl: webhookUrl.trim(),
+        tabName: SHEET_TAB_OFF_HOURS,
+        headers: OFF_HOURS_HEADERS,
+        rows: summaries.map(formatOffHoursSummaryDetailRow),
+        photos: [],
+        mode: 'off_hours',
+        detailKeyColumnIndex: 12, // Column M: รหัสอ้างอิง (upsert summary in place)
+        unifiedTabName: SHEET_TAB_UNIFIED,
+        unifiedHeaders: UNIFIED_HEADERS,
+        unifiedRows: summaries.map(formatUnifiedOffHoursSummaryRow),
+        unifiedPhotoColumnIndex: 10,
+        unifiedKeyColumnIndex: 11,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<SheetWebhookPushResult>;
+    return {
+      ok: Boolean(res.ok && data.ok),
+      appended: data.appended ?? 0,
+      photosSaved: data.photosSaved ?? 0,
+      scriptVersion: data.scriptVersion,
+      needsScriptUpdateForPhotos: Boolean(data.needsScriptUpdateForPhotos),
+      needsScriptUpdateForUnified: Boolean(data.needsScriptUpdateForUnified),
+      message:
+        data.message ||
+        (res.ok ? 'ส่งสรุปเวลายึดค่านอกเวลางานแล้ว' : 'ส่งสรุปเวลายึดค่าไม่สำเร็จ'),
+    };
+  } catch {
+    return { ok: false, appended: 0, message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ' };
+  }
+}
+
 /**
- * Safely backfills/upserts ALL historical records (kids check-ins, kid extras, caregiver shifts & leaves)
+ * Safely backfills/upserts ALL historical records (kids check-ins, kid extras, caregiver shifts, leaves & off-hours)
  * into the single Master Unified Sheet tab ("รวมทุกรายการบ้านน้องหมี") using unique reference keys
  * so existing rows in detail tabs are never duplicated.
  */
@@ -1153,6 +1449,8 @@ export async function pushUnifiedMasterViaWebhook(
     kidExtras: KidExtraRecord[];
     caregiverLogs: CaregiverShiftLog[];
     caregiverLeaves: CaregiverLeaveRequest[];
+    offHoursLogs?: OffHoursLog[];
+    offHoursSummaries?: OffHoursDailySummary[];
   }
 ): Promise<SheetWebhookPushResult> {
   const unifiedRows = buildAllUnifiedRows(data);

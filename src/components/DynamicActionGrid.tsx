@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ChevronRight, ChevronUp, Plus, Settings, Sparkles, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronRight, ChevronUp, Plus, Settings, Sparkles } from 'lucide-react';
 import {
   ActionDefinition,
   ActionId,
@@ -53,7 +53,13 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   const penaltyMembers = members.filter((m) => m.noFreeDayPenalty);
 
   const caregiverTodaySummary = useMemo(() => {
-    const evalResult = evaluateCaregiverStatuses(caregivers, caregiverLogs, clock, settings);
+    const evalResult = evaluateCaregiverStatuses(
+      caregivers,
+      caregiverLogs,
+      clock,
+      settings,
+      caregiverLeaves
+    );
 
     const onDuty = evalResult.onDutyList.map((st) => ({
       id: st.caregiver.id,
@@ -212,7 +218,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             )}
         </div>
 
-        <div className="flex items-center gap-2 w-full @desktop:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full @desktop:w-auto shrink-0">
           <button
             type="button"
             onClick={onOpenAddAction}
