@@ -111,6 +111,24 @@ export function getLeaveTypeLabel(type: CaregiverLeaveType): string {
   return type;
 }
 
+export function formatCalendarLeaveBadgeText(leave: CaregiverLeaveRequest): string {
+  const rawName = (leave.caregiverNickname || '').trim();
+  const shortName = rawName.replace(/^พี่/, '').trim() || rawName;
+  const totalDays = leave.quotaDays > 0 ? leave.quotaDays : Math.max(1, leave.dates.length);
+  const daysStr = `${totalDays}`;
+
+  if (leave.leaveType === 'swap_shift') {
+    return `${shortName}แลกกะ`;
+  }
+  if (leave.leaveType === 'early_exit') {
+    return `${shortName}ลาด่วน 10 วิ`;
+  }
+  if (leave.formKind === 'urgent') {
+    return `${shortName}ลาด่วน ${daysStr} วัน`;
+  }
+  return `${shortName}ลาล่วงหน้า ${daysStr} วัน`;
+}
+
 export function getUrgentPeriodLabel(
   period?: CaregiverUrgentPeriod,
   fromTime?: string

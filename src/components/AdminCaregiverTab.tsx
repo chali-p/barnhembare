@@ -50,6 +50,7 @@ import {
 import { EffectiveClock } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
 import { AdminCaregiverLeaveSection } from './AdminCaregiverLeaveSection';
+import { BearCaregiverCalendar } from './BearCaregiverCalendar';
 import type { OffHoursSummaryLockPayload } from './OffHoursModal';
 
 interface AdminCaregiverTabProps {
@@ -133,6 +134,8 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
     title: string;
     subtitle: string;
   } | null>(null);
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(() => clock.dateKey);
+  const [tapLockMode, setTapLockMode] = useState(false);
 
   const realNowMs = Date.now() + internetTimeOffsetMs;
 
@@ -272,6 +275,30 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
     [caregiverLogs, logCaregiverFilter]
   );
 
+  const blockedLeaveDates = useMemo(
+    () =>
+      Array.isArray(settings.caregiverBlockedLeaveDates)
+        ? [...settings.caregiverBlockedLeaveDates].sort()
+        : [],
+    [settings.caregiverBlockedLeaveDates]
+  );
+
+  const toggleBlockedDate = (dateKey: string) => {
+    onUpdateSettings((prev) => {
+      const cur = Array.isArray(prev.caregiverBlockedLeaveDates)
+        ? prev.caregiverBlockedLeaveDates
+        : [];
+      const exists = cur.includes(dateKey);
+      const next = exists
+        ? cur.filter((d) => d !== dateKey)
+        : [...cur, dateKey].sort().slice(0, 120);
+      return {
+        ...prev,
+        caregiverBlockedLeaveDates: next,
+      };
+    });
+  };
+
   const handleSavePin = (caregiverId: string) => {
     const clean = pinDraft.replace(/\D/g, '').slice(0, 4);
     if (clean.length !== 4) return;
@@ -282,6 +309,66 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
 
   return (
     <div className="space-y-5 @tablet:space-y-6">
+      {/* TOPMOST SECTION: Bear Employee Leave Calendar + Manager Date/Range Lock */}
+      <section className="bg-white border-2 border-[#FDA4AF] rounded-3xl p-4 @tablet:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
+              <CalendarDays className="w-5 h-5 text-[#DB2777] shrink-0" />
+              <span>ปฏิทินแจ้งลาพนักงาน &amp; ล็อควันงดลา (ผู้จัดการ)</span>
+            </h2>
+            <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
+              ดูตารางลาของพนักงานทุกคนแบบเรียลไทม์ และล็อควันหรือช่วงวันที่ไม่สมควรหยุดไม่ให้พนักงานกดแจ้งลา
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTapLockMode((v) => !v)}
+            className={`min-h-[40px] px-3.5 py-2 rounded-2xl border-2 font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              tapLockMode
+                ? 'bg-[#BE123C] border-[#9F1239] text-white shadow-xs'
+                : 'bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FDA4AF] text-[#9F1239]'
+            }`}
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {tapLockMode
+                ? 'กำลังเปิด: จิ้มวันบนปฏิทินเพื่อล็อค/ปลดล็อคทันที'
+                : 'โหมดจิ้มล็อควันบนปฏิทิน'}
+            </span>
+          </button>
+        </div>
+
+        <BearCaregiverCalendar
+          todayDateKey={clock.dateKey}
+          mode="manager"
+          selectedDateKey={selectedCalendarDate}
+          onSelectDate={(dateKey) => {
+            setSelectedCalendarDate(dateKey);
+            if (tapLockMode) {
+              toggleBlockedDate(dateKey);
+            }
+          }}
+          blockedDates={blockedLeaveDates}
+          blockedDatesNote={settings.caregiverBlockedLeaveNote}
+          onApproveLeave={(leaveId) =>
+            onUpdateCaregiverLeave(leaveId, {
+              status: 'approved',
+              updatedAtIso: new Date().toISOString(),
+            })
+          }
+          caregiverLogs={caregiverLogs}
+          caregiverLeaves={caregiverLeaves}
+          headerTitle="ปฏิทินน้องหมี · แจ้งลาพนักงาน & ล็อควันไม่สมควรหยุด"
+          headerSubtitle={
+            tapLockMode
+              ? 'แตะวันที่บนปฏิทินเพื่อ ล็อค หรือ ปลดล็อค วันงดลาได้ทันที'
+              : 'กด "อนุมัติ" บนวันลาในปฏิทินได้ทันที หรือเปิดโหมดจิ้มล็อควันด้านบน'
+          }
+        />
+      </section>
+
       {/* Live On-Duty Overview Card */}
       <section className="bg-white border-2 border-[#FDE68A] rounded-3xl p-4 @tablet:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

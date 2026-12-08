@@ -274,7 +274,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteOffHoursSummary,
   onOpenOffHours,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('schedule');
+  const [activeTab, setActiveTab] = useState<AdminTab>('caregivers');
   const [otpQuickModalOpen, setOtpQuickModalOpen] = useState(false);
   const [copiedQuickOtpId, setCopiedQuickOtpId] = useState<string | null>(null);
   const [addCustomActionOpen, setAddCustomActionOpen] = useState(false);
@@ -610,8 +610,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const tabs: { id: AdminTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
-    { id: 'schedule', label: 'โหมดวัน & จำลองเวลา', Icon: CalendarClock },
     { id: 'caregivers', label: 'พี่เลี้ยง & เวร', Icon: Briefcase },
+    { id: 'schedule', label: 'โหมดวัน & จำลองเวลา', Icon: CalendarClock },
     { id: 'permissions', label: 'สิทธิ์ปุ่มคำสั่ง', Icon: SlidersHorizontal },
     { id: 'members', label: 'สมาชิก & โปรไฟล์', Icon: Users },
     ...(adminRole === 'creator'
@@ -893,7 +893,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <span className="truncate">
                 {adminRole === 'creator'
                   ? 'ระบบจัดการผู้สร้าง (Creator · สิทธิ์เต็ม Admin)'
-                  : 'ระบบจัดการผู้ดูแล (Admin พี่เลี้ยง)'}
+                  : 'ผู้จัดการ'}
               </span>
               {adminRole === 'creator' && (
                 <span className="px-2 py-0.5 rounded-lg bg-[#FEF3C7] border border-[#FCD34D] text-[#B45309] text-[10px] @tablet:text-xs font-bold shrink-0">

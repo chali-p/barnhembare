@@ -42,6 +42,7 @@ import {
 } from '../types/routine';
 import {
   ANNUAL_LEAVE_QUOTA_DAYS,
+  formatCalendarLeaveBadgeText,
   formatThaiShortDate,
   getCaregiverAnnualQuotaSummary,
   getCaregiverWeeklyOffInfo,
@@ -2677,6 +2678,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                         mode="attendance"
                         selectedDateKey={selectedAttendanceDate}
                         onSelectDate={(dateKey) => setSelectedAttendanceDate(dateKey)}
+                        blockedDates={settings.caregiverBlockedLeaveDates ?? []}
+                        blockedDatesNote={settings.caregiverBlockedLeaveNote}
                         caregiverLogs={caregiverLogs}
                         caregiverLeaves={calendarVisibleLeaves}
                         headerTitle="ปฏิทินน้องหมี · ตารางวันลาและเข้า–ออกงานทีม"
@@ -2700,7 +2703,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${meta.badgeClass}`}
                                   >
                                     <span className={`w-1.5 h-1.5 rounded-full ${meta.dotColor}`} />
-                                    {lv.caregiverNickname}: {getLeaveTypeLabel(lv.leaveType)}
+                                    {formatCalendarLeaveBadgeText(lv)} ({getLeaveTypeLabel(lv.leaveType)})
                                     {lv.replacementCaregiverName &&
                                       ` (คนแทนกะ: ${lv.replacementCaregiverName})`}
                                   </span>
@@ -2730,6 +2733,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                     caregiverLeaves={isAdminSession ? caregiverLeaves : calendarVisibleLeaves}
                     clock={clock}
                     lockedCaregiverId={isAdminSession ? undefined : authenticatedCaregiver?.id}
+                    blockedDates={settings.caregiverBlockedLeaveDates ?? []}
+                    blockedDatesNote={settings.caregiverBlockedLeaveNote}
                     onSubmitLeave={onAddCaregiverLeave}
                     onUpdateLeave={onUpdateCaregiverLeave}
                     onDeleteLeave={onDeleteCaregiverLeave}

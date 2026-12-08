@@ -125,6 +125,18 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
     caregiverEarlyUnlockIds: Array.isArray(settings.caregiverEarlyUnlockIds)
       ? settings.caregiverEarlyUnlockIds.slice(0, 20).map((id) => sanitizeId(String(id), 64))
       : [],
+    caregiverBlockedLeaveDates: Array.isArray(settings.caregiverBlockedLeaveDates)
+      ? Array.from(
+          new Set(
+            settings.caregiverBlockedLeaveDates
+              .map(String)
+              .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          )
+        )
+          .sort()
+          .slice(0, 120)
+      : [],
+    caregiverBlockedLeaveNote: clip(settings.caregiverBlockedLeaveNote, 120),
     googleSheetTitle: clip(settings.googleSheetTitle, 120),
     googleSheetUrl: clip(settings.googleSheetUrl, 300),
     googleSheetWebhookUrl: clip(settings.googleSheetWebhookUrl, 300),
@@ -1110,6 +1122,18 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
         }
         if (Array.isArray(d.caregiverEarlyUnlockIds)) {
           patch.caregiverEarlyUnlockIds = d.caregiverEarlyUnlockIds.map(String);
+        }
+        if (Array.isArray(d.caregiverBlockedLeaveDates)) {
+          patch.caregiverBlockedLeaveDates = Array.from(
+            new Set(
+              d.caregiverBlockedLeaveDates
+                .map(String)
+                .filter((dt) => /^\d{4}-\d{2}-\d{2}$/.test(dt))
+            )
+          ).sort();
+        }
+        if (typeof d.caregiverBlockedLeaveNote === 'string') {
+          patch.caregiverBlockedLeaveNote = d.caregiverBlockedLeaveNote;
         }
         if (typeof d.googleSheetTitle === 'string') {
           patch.googleSheetTitle = d.googleSheetTitle;

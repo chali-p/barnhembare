@@ -94,6 +94,8 @@ service cloud.firestore {
           'caregiverRequirePin',
           'caregiverEarlyUnlockDateKey',
           'caregiverEarlyUnlockIds',
+          'caregiverBlockedLeaveDates',
+          'caregiverBlockedLeaveNote',
           'googleSheetTitle',
           'googleSheetUrl',
           'googleSheetWebhookUrl',
@@ -130,6 +132,8 @@ service cloud.firestore {
         && data.caregiverRequirePin is bool
         && isOptionalString(data, 'caregiverEarlyUnlockDateKey', 10)
         && (!('caregiverEarlyUnlockIds' in data) || (data.caregiverEarlyUnlockIds is list && data.caregiverEarlyUnlockIds.size() <= 20 && (data.caregiverEarlyUnlockIds.size() == 0 || data.caregiverEarlyUnlockIds[0] is string)))
+        && (!('caregiverBlockedLeaveDates' in data) || (data.caregiverBlockedLeaveDates is list && data.caregiverBlockedLeaveDates.size() <= 120 && (data.caregiverBlockedLeaveDates.size() == 0 || data.caregiverBlockedLeaveDates[0] is string)))
+        && isOptionalString(data, 'caregiverBlockedLeaveNote', 120)
         && isOptionalString(data, 'googleSheetTitle', 120)
         && isOptionalString(data, 'googleSheetUrl', 300)
         && isOptionalString(data, 'googleSheetWebhookUrl', 300)

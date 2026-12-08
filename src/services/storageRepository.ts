@@ -86,6 +86,16 @@ class LocalStorageRoutineRepository implements RoutineRepository {
           typeof parsed.settings?.caregiverLineNotifyEnabled === 'boolean'
             ? parsed.settings.caregiverLineNotifyEnabled
             : true,
+        caregiverBlockedLeaveDates: Array.isArray(parsed.settings?.caregiverBlockedLeaveDates)
+          ? parsed.settings.caregiverBlockedLeaveDates
+              .map(String)
+              .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+              .sort()
+          : [],
+        caregiverBlockedLeaveNote:
+          typeof parsed.settings?.caregiverBlockedLeaveNote === 'string'
+            ? parsed.settings.caregiverBlockedLeaveNote
+            : '',
         googleSheetId:
           typeof parsed.settings?.googleSheetId === 'string'
             ? parsed.settings.googleSheetId

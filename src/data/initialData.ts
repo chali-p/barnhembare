@@ -529,6 +529,8 @@ export function createInitialAppState(): AppStateData {
       caregiverLineNotifyEnabled: true,
       caregiverEarlyUnlockDateKey: '',
       caregiverEarlyUnlockIds: [],
+      caregiverBlockedLeaveDates: [],
+      caregiverBlockedLeaveNote: '',
       googleSheetId: '',
       googleSheetTitle: '',
       googleSheetUrl: '',

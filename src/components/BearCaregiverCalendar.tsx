@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import {
   CaregiverLeaveRequest,
   CaregiverLeaveStatus,
   CaregiverShiftLog,
 } from '../types/routine';
 import {
+  formatCalendarLeaveBadgeText,
   formatThaiMonthYear,
+  formatThaiShortDate,
   getCaregiverWeeklyOffInfo,
   getLeaveStatusMeta,
   isWeeklyOffDate,
@@ -17,8 +19,8 @@ const WEEKDAY_HEADERS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', '
 
 interface BearCaregiverCalendarProps {
   todayDateKey: string;
-  mode: 'attendance' | 'leave_picker';
-  /** In attendance mode: single selected date */
+  mode: 'attendance' | 'leave_picker' | 'manager';
+  /** In attendance/manager mode: single selected date */
   selectedDateKey?: string;
   onSelectDate?: (dateKey: string) => void;
   /** In leave_picker mode: multi/range selected dates */
@@ -26,6 +28,11 @@ interface BearCaregiverCalendarProps {
   rangeAnchorDate?: string | null;
   leaveCaregiverId?: string;
   onTapLeaveDate?: (dateKey: string) => void;
+  /** Manager-locked dates where employees should not take leave */
+  blockedDates?: string[];
+  blockedDatesNote?: string;
+  /** In manager mode: approve pending leave directly from calendar */
+  onApproveLeave?: (leaveId: string) => void;
   /** Optional attendance logs & leave requests to paint cute indicators */
   caregiverLogs?: CaregiverShiftLog[];
   caregiverLeaves?: CaregiverLeaveRequest[];
@@ -53,6 +60,9 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
   rangeAnchorDate = null,
   leaveCaregiverId,
   onTapLeaveDate,
+  blockedDates = [],
+  blockedDatesNote,
+  onApproveLeave,
   caregiverLogs = [],
   caregiverLeaves = [],
   headerTitle,
@@ -61,7 +71,10 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
   onClearSelectedDates,
   onSwitchCaregiver,
 }) => {
-  const initialDate = useMemo(() => parseDateKey(selectedDateKey || todayDateKey), [selectedDateKey, todayDateKey]);
+  const initialDate = useMemo(
+    () => parseDateKey(selectedDateKey || todayDateKey),
+    [selectedDateKey, todayDateKey]
+  );
   const [viewYear, setViewYear] = useState<number>(() => initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState<number>(() => initialDate.getMonth());
 
@@ -70,15 +83,26 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
     [leaveCaregiverId]
   );
 
-  // Map dateKey -> leave statuses (filtered by leaveCaregiverId in leave_picker mode, or all caregivers in attendance mode)
+  const blockedDatesSet = useMemo(() => new Set(blockedDates), [blockedDates]);
+
+  // Map dateKey -> leave statuses + readable name/duration labels
   const leavesByDate = useMemo(() => {
-    const map = new Map<string, { status: CaregiverLeaveStatus; nickname: string }[]>();
+    const map = new Map<
+      string,
+      { id: string; status: CaregiverLeaveStatus; nickname: string; badgeText: string }[]
+    >();
     caregiverLeaves.forEach((l) => {
       if (l.status === 'cancelled') return;
       if (mode === 'leave_picker' && leaveCaregiverId && l.caregiverId !== leaveCaregiverId) return;
+      const badgeText = formatCalendarLeaveBadgeText(l);
       l.dates.forEach((d) => {
         const list = map.get(d) ?? [];
-        list.push({ status: l.status, nickname: l.caregiverNickname });
+        list.push({
+          id: l.id,
+          status: l.status,
+          nickname: l.caregiverNickname,
+          badgeText,
+        });
         map.set(d, list);
       });
     });
@@ -97,6 +121,22 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
   }, [caregiverLogs]);
 
   const selectedLeaveSet = useMemo(() => new Set(selectedLeaveDates), [selectedLeaveDates]);
+
+  const viewedMonthPrefix = useMemo(
+    () => `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-`,
+    [viewYear, viewMonth]
+  );
+
+  const pendingLeavesInViewedMonth = useMemo(() => {
+    if (mode !== 'manager') return [];
+    return caregiverLeaves
+      .filter(
+        (l) =>
+          l.status === 'pending' &&
+          l.dates.some((d) => d.startsWith(viewedMonthPrefix))
+      )
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  }, [caregiverLeaves, mode, viewedMonthPrefix]);
 
   // Build calendar grid cells (leading nulls + days of month)
   const cells = useMemo(() => {
@@ -133,10 +173,12 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
     const t = parseDateKey(todayDateKey);
     setViewYear(t.getFullYear());
     setViewMonth(t.getMonth());
-    if (mode === 'attendance' && onSelectDate) {
+    if ((mode === 'attendance' || mode === 'manager') && onSelectDate) {
       onSelectDate(todayDateKey);
     }
   };
+
+  const isDateSelectableMode = mode === 'attendance' || mode === 'manager';
 
   return (
     <div className="relative pt-5">
@@ -180,7 +222,9 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
               </h3>
               <p className="text-[11px] text-[#7C4D33] truncate">
                 {headerSubtitle ||
-                  (mode === 'attendance'
+                  (mode === 'manager'
+                    ? 'แตะวันที่เพื่อดูวันลาพนักงานทั้งหมด และล็อควันที่ไม่สมควรหยุด'
+                    : mode === 'attendance'
                     ? 'แตะวันที่ต้องการเพื่อดูตารางเวรและลงเวลาเข้า–ออกงาน'
                     : weeklyOffInfo
                     ? `ล็อกวันหยุดประจำสัปดาห์ (${weeklyOffInfo.thaiDay}) ไม่หักโควต้าอัตโนมัติ`
@@ -261,6 +305,16 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
           </div>
         )}
 
+        {/* Manager Locked Dates Notice Strip inside Calendar */}
+        {blockedDates.length > 0 && blockedDatesNote && blockedDatesNote.trim().length > 0 && (
+          <div className="px-3.5 @tablet:px-5 py-2 bg-[#FFF1F2] border-b border-[#FECDD3] flex items-center gap-2 text-xs text-[#9F1239]">
+            <Lock className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
+            <span className="font-semibold">
+              หมายเหตุผู้จัดการ ({blockedDates.length} วันงดลา): {blockedDatesNote}
+            </span>
+          </div>
+        )}
+
         {/* Calendar Grid */}
         <div className="p-3 @tablet:p-4">
           {/* Weekday Headers */}
@@ -285,16 +339,19 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
           <div className="grid grid-cols-7 gap-1 @tablet:gap-1.5">
             {cells.map((dateKey, idx) => {
               if (!dateKey) {
-                return <div key={`empty-${idx}`} className="h-12 @tablet:h-14" />;
+                return <div key={`empty-${idx}`} className="min-h-[72px] @tablet:min-h-[88px]" />;
               }
 
               const dayNum = Number(dateKey.slice(8, 10));
               const isToday = dateKey === todayDateKey;
-              const isAttendanceSelected = mode === 'attendance' && dateKey === selectedDateKey;
+              const isAttendanceSelected = isDateSelectableMode && dateKey === selectedDateKey;
               const isLeaveSelected = mode === 'leave_picker' && selectedLeaveSet.has(dateKey);
               const isRangeAnchor = mode === 'leave_picker' && rangeAnchorDate === dateKey;
               const isLockedWeeklyOff =
                 mode === 'leave_picker' && Boolean(leaveCaregiverId && isWeeklyOffDate(leaveCaregiverId, dateKey));
+              const isManagerBlocked = blockedDatesSet.has(dateKey);
+              const isDisabledCell =
+                mode === 'leave_picker' && (isLockedWeeklyOff || isManagerBlocked);
 
               const dayLeaves = leavesByDate.get(dateKey) ?? [];
               const dayLogs = logsCountByDate.get(dateKey);
@@ -310,15 +367,21 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
 
               let cellStyle =
                 'bg-white hover:bg-[#FFFBEB] border-[#FDE68A]/70 text-[#4A2511]';
-              if (isLockedWeeklyOff) {
+              if (isAttendanceSelected) {
+                cellStyle = isManagerBlocked
+                  ? 'bg-[#9F1239] border-[#881337] text-white shadow-sm'
+                  : 'bg-[#4A2511] border-[#4A2511] text-white shadow-sm';
+              } else if (isLockedWeeklyOff) {
                 cellStyle =
                   'bg-[#F8FAFC] border-[#E2E8F0] text-[#94A3B8] cursor-not-allowed';
+              } else if (isManagerBlocked) {
+                cellStyle =
+                  mode === 'leave_picker'
+                    ? 'bg-[#FFF1F2] border-[#FDA4AF] text-[#BE123C] cursor-not-allowed'
+                    : 'bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FB7185] text-[#BE123C]';
               } else if (isLeaveSelected || isRangeAnchor) {
                 cellStyle =
                   'bg-[#F472B6] border-[#DB2777] text-white shadow-sm';
-              } else if (isAttendanceSelected) {
-                cellStyle =
-                  'bg-[#4A2511] border-[#4A2511] text-white shadow-sm';
               } else if (statusMeta && mode === 'leave_picker') {
                 cellStyle = statusMeta.cellClass;
               } else if (isToday) {
@@ -326,78 +389,126 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
                   'bg-[#FDF2F8] border-[#F472B6] text-[#9D174D]';
               }
 
-              return (
-                <button
-                  key={dateKey}
-                  type="button"
-                  disabled={isLockedWeeklyOff}
-                  onClick={() => {
-                    if (isLockedWeeklyOff) return;
-                    if (mode === 'attendance') {
-                      onSelectDate?.(dateKey);
-                    } else {
-                      onTapLeaveDate?.(dateKey);
-                    }
-                  }}
-                  title={
-                    isLockedWeeklyOff
-                      ? 'วันหยุดประจำสัปดาห์ (ล็อกไม่หักโควต้า 30 วัน)'
-                      : dayLeaves.length > 0
-                      ? dayLeaves.map((l) => `${l.nickname}: ${getLeaveStatusMeta(l.status).label}`).join(', ')
-                      : dateKey
-                  }
-                  className={`relative h-12 @tablet:h-14 rounded-2xl border-2 p-1 flex flex-col items-center justify-between transition-all tabular-nums ${
-                    isLockedWeeklyOff ? '' : 'cursor-pointer active:scale-95'
-                  } ${cellStyle}`}
-                >
-                  <div className="flex items-center justify-center gap-0.5 leading-none pt-0.5">
-                    <span className="font-display font-bold text-xs @tablet:text-sm">
-                      {dayNum}
-                    </span>
-                    {isToday && (
+              const visibleLeaves = dayLeaves.slice(0, 2);
+              const extraLeavesCount = dayLeaves.length - visibleLeaves.length;
+
+              const canApproveInline = mode === 'manager' && Boolean(onApproveLeave);
+
+              const handleCellActivate = () => {
+                if (isDisabledCell) return;
+                if (isDateSelectableMode) {
+                  onSelectDate?.(dateKey);
+                } else {
+                  onTapLeaveDate?.(dateKey);
+                }
+              };
+
+              const cellTitle = isLockedWeeklyOff
+                ? 'วันหยุดประจำสัปดาห์ (ล็อกไม่หักโควต้า 30 วัน)'
+                : isManagerBlocked
+                ? 'ผู้จัดการล็อควันนี้ (ไม่สมควรหยุด / งดแจ้งลา)'
+                : dayLeaves.length > 0
+                ? dayLeaves
+                    .map((l) => `${l.badgeText} (${getLeaveStatusMeta(l.status).label})`)
+                    .join(', ')
+                : dateKey;
+
+              const cellClassName = `relative min-h-[72px] @tablet:min-h-[88px] rounded-2xl border-2 p-1 @tablet:p-1.5 flex flex-col items-stretch justify-between gap-1 transition-all tabular-nums ${
+                isDisabledCell ? '' : 'cursor-pointer active:scale-[0.98]'
+              } ${cellStyle}`;
+
+              const cellInner = (
+                <>
+                  <div className="flex items-center justify-between gap-0.5 leading-none pt-0.5 px-0.5">
+                    <div className="flex items-center gap-0.5">
+                      <span className="font-display font-bold text-xs @tablet:text-sm">
+                        {dayNum}
+                      </span>
+                      {isToday && (
+                        <span
+                          className={`text-[10px] font-bold ${
+                            isAttendanceSelected || isLeaveSelected ? 'text-[#FDE68A]' : 'text-[#DB2777]'
+                          }`}
+                        >
+                          •
+                        </span>
+                      )}
+                    </div>
+                    {isManagerBlocked && mode !== 'leave_picker' && (
                       <span
-                        className={`text-[9px] font-bold ${
-                          isAttendanceSelected || isLeaveSelected ? 'text-[#FDE68A]' : 'text-[#DB2777]'
+                        className={`inline-flex items-center gap-0.5 text-[8px] @tablet:text-[9px] font-bold px-1 py-0.5 rounded ${
+                          isAttendanceSelected
+                            ? 'bg-white/20 text-white'
+                            : 'bg-[#FFE4E6] text-[#BE123C]'
                         }`}
+                        title="ผู้จัดการล็อคงดลา"
                       >
-                        •
+                        <Lock className="w-2.5 h-2.5" />
                       </span>
                     )}
                   </div>
 
-                  {/* Bottom Indicator Row */}
-                  <div className="flex items-center justify-center gap-1 min-h-[14px]">
+                  {/* Labeled Leave Tags & Status Indicators */}
+                  <div className="flex flex-col items-stretch justify-end gap-0.5 w-full min-h-[20px]">
                     {isLockedWeeklyOff ? (
-                      <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold text-[#64748B]">
-                        <Lock className="w-2.5 h-2.5" />
+                      <span className="inline-flex items-center justify-center gap-0.5 text-[9px] @tablet:text-[10px] font-semibold text-[#64748B]">
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
                         <span>หยุด</span>
                       </span>
+                    ) : isManagerBlocked && mode === 'leave_picker' ? (
+                      <span className="inline-flex items-center justify-center gap-0.5 text-[9px] @tablet:text-[10px] font-bold text-[#BE123C]">
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
+                        <span>งดลา</span>
+                      </span>
                     ) : isLeaveSelected ? (
-                      <span className="text-[9px] font-bold text-white">เลือก</span>
+                      <span className="text-[10px] font-bold text-white text-center">เลือก</span>
                     ) : (
                       <>
-                        {/* Colored Leave Status Dots: Orange=Pending, Green=Approved, Blue=Admin Recorded */}
-                        {dayLeaves.some((l) => l.status === 'pending') && (
+                        {visibleLeaves.map((lv) => {
+                          const lvMeta = getLeaveStatusMeta(lv.status);
+                          const showDirectApprove = canApproveInline && lv.status === 'pending';
+                          return (
+                            <div
+                              key={`${dateKey}-${lv.id}`}
+                              className={`w-full rounded-md border px-1 py-0.5 text-[8.5px] @tablet:text-[10px] font-display font-bold leading-[1.15] flex flex-col gap-0.5 text-left ${lvMeta.badgeClass}`}
+                              title={`${lv.badgeText} · ${lvMeta.label}`}
+                            >
+                              <div className="flex items-start gap-1">
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0 mt-[3px]"
+                                  style={{ backgroundColor: lvMeta.dotColor }}
+                                />
+                                <span className="break-words min-w-0">{lv.badgeText}</span>
+                              </div>
+                              {showDirectApprove && onApproveLeave && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onApproveLeave(lv.id);
+                                  }}
+                                  className="w-full rounded bg-[#10B981] hover:bg-[#059669] text-white font-display font-bold text-[8.5px] @tablet:text-[10px] py-0.5 px-1 inline-flex items-center justify-center gap-0.5 cursor-pointer shadow-2xs"
+                                  title={`กดอนุมัติ ${lv.badgeText}`}
+                                >
+                                  <Check className="w-2.5 h-2.5 shrink-0" />
+                                  <span>อนุมัติ</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {extraLeavesCount > 0 && (
                           <span
-                            className="w-2 h-2 rounded-full bg-[#F97316] ring-1 ring-white"
-                            title="รออนุมัติ"
-                          />
-                        )}
-                        {dayLeaves.some((l) => l.status === 'approved') && (
-                          <span
-                            className="w-2 h-2 rounded-full bg-[#10B981] ring-1 ring-white"
-                            title="อนุมัติแล้ว"
-                          />
-                        )}
-                        {dayLeaves.some((l) => l.status === 'admin_recorded') && (
-                          <span
-                            className="w-2 h-2 rounded-full bg-[#3B82F6] ring-1 ring-white"
-                            title="แอดมินบันทึกโดยตรง"
-                          />
+                            className={`text-[8.5px] @tablet:text-[9px] font-bold text-center ${
+                              isAttendanceSelected ? 'text-[#FDE68A]' : 'text-[#7C4D33]'
+                            }`}
+                          >
+                            +{extraLeavesCount} คน
+                          </span>
                         )}
                         {mode === 'attendance' && dayLogs && dayLogs.total > 0 && (
                           <span
-                            className={`text-[9px] font-bold px-1 rounded ${
+                            className={`text-[9px] font-bold px-1 rounded text-center ${
                               isAttendanceSelected
                                 ? 'bg-white/20 text-[#FDE68A]'
                                 : dayLogs.onDuty > 0
@@ -411,10 +522,81 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
                       </>
                     )}
                   </div>
+                </>
+              );
+
+              if (canApproveInline) {
+                return (
+                  <div
+                    key={dateKey}
+                    role="button"
+                    tabIndex={0}
+                    onClick={handleCellActivate}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleCellActivate();
+                      }
+                    }}
+                    title={cellTitle}
+                    className={cellClassName}
+                  >
+                    {cellInner}
+                  </div>
+                );
+              }
+
+              return (
+                <button
+                  key={dateKey}
+                  type="button"
+                  disabled={isDisabledCell}
+                  onClick={handleCellActivate}
+                  title={cellTitle}
+                  className={cellClassName}
+                >
+                  {cellInner}
                 </button>
               );
             })}
           </div>
+
+          {/* Quick Approve Pending Leaves Strip inside Manager Calendar */}
+          {mode === 'manager' && onApproveLeave && pendingLeavesInViewedMonth.length > 0 && (
+            <div className="mt-3 rounded-2xl bg-[#FFF7ED] border-2 border-[#FDBA74] p-3 space-y-2">
+              <div className="font-display font-bold text-xs text-[#9A3412] flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#F97316] shrink-0" />
+                <span>รออนุมัติในเดือนนี้ ({pendingLeavesInViewedMonth.length} รายการ) — กดอนุมัติได้ทันที</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {pendingLeavesInViewedMonth.map((lv) => {
+                  const dateLabel =
+                    lv.startDate === lv.endDate
+                      ? formatThaiShortDate(lv.startDate)
+                      : `${formatThaiShortDate(lv.startDate)}–${formatThaiShortDate(lv.endDate)}`;
+                  return (
+                    <div
+                      key={`quick-app-${lv.id}`}
+                      className="rounded-xl bg-white border border-[#FDBA74] pl-3 pr-1.5 py-1.5 inline-flex items-center gap-2 text-xs"
+                    >
+                      <span className="font-display font-bold text-[#4A2511]">
+                        {formatCalendarLeaveBadgeText(lv)}
+                      </span>
+                      <span className="text-[11px] text-[#7C4D33] tabular-nums">({dateLabel})</span>
+                      <button
+                        type="button"
+                        onClick={() => onApproveLeave(lv.id)}
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white font-display font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3 shrink-0" />
+                        <span>อนุมัติ</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Calendar Status Color Legend */}
           <div className="mt-3 pt-2.5 border-t border-[#FEF3C7] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7C4D33]">
@@ -429,8 +611,14 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#3B82F6]" />
-                <span>สีน้ำเงิน = แอดมินบันทึกโดยตรง</span>
+                <span>สีน้ำเงิน = ผู้จัดการบันทึกโดยตรง</span>
               </span>
+              {(blockedDates.length > 0 || mode === 'manager') && (
+                <span className="inline-flex items-center gap-1 text-[#BE123C] font-semibold">
+                  <Lock className="w-3 h-3" />
+                  <span>สีแดง = ผู้จัดการล็อค (ไม่สมควรหยุด)</span>
+                </span>
+              )}
               {mode === 'leave_picker' && (
                 <span className="inline-flex items-center gap-1 text-[#64748B]">
                   <Lock className="w-3 h-3" />

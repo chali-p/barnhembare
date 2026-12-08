@@ -73,6 +73,13 @@
         "caregiverEarlyUnlockIds": {
           "type": "array"
         },
+        "caregiverBlockedLeaveDates": {
+          "type": "array"
+        },
+        "caregiverBlockedLeaveNote": {
+          "type": "string",
+          "maxLength": 120
+        },
         "googleSheetTitle": {
           "type": "string",
           "maxLength": 120

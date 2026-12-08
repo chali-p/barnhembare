@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, KeyRound, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActionCheckInModal, CheckInSubmissionMeta } from './components/ActionCheckInModal';
 import { ActionPermissionModal } from './components/ActionPermissionModal';
@@ -178,8 +178,45 @@ export default function App() {
   const [festivalModalOpen, setFestivalModalOpen] = useState(false);
   const [mockTimeModalOpen, setMockTimeModalOpen] = useState(false);
   const [adminPinOpen, setAdminPinOpen] = useState(false);
+  const [adminPinMode, setAdminPinMode] = useState<'admin' | 'creator'>('admin');
+  const [creatorCornerButtonVisible, setCreatorCornerButtonVisible] = useState(false);
+  const creatorTapCountRef = useRef(0);
+  const creatorTapTimerRef = useRef<number | null>(null);
   const [adminAccountRole, setAdminAccountRole] = useState<AdminAccountRole>('admin');
   const [isAdminView, setIsAdminView] = useState(false);
+
+  const handleCreatorCornerTap = useCallback(() => {
+    creatorTapCountRef.current += 1;
+    if (creatorTapTimerRef.current !== null) {
+      window.clearTimeout(creatorTapTimerRef.current);
+    }
+    if (creatorTapCountRef.current >= 3) {
+      creatorTapCountRef.current = 0;
+      creatorTapTimerRef.current = null;
+      setCreatorCornerButtonVisible(true);
+      return;
+    }
+    creatorTapTimerRef.current = window.setTimeout(() => {
+      creatorTapCountRef.current = 0;
+      creatorTapTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    if (!creatorCornerButtonVisible) return;
+    const t = window.setTimeout(() => {
+      setCreatorCornerButtonVisible(false);
+    }, 12000);
+    return () => window.clearTimeout(t);
+  }, [creatorCornerButtonVisible]);
+
+  useEffect(() => {
+    return () => {
+      if (creatorTapTimerRef.current !== null) {
+        window.clearTimeout(creatorTapTimerRef.current);
+      }
+    };
+  }, []);
 
   // Authoritative Internet Time offset synced from server (/api/time) — independent of personal mobile clock
   const [internetTimeOffsetMs, setInternetTimeOffsetMs] = useState(0);
@@ -666,6 +703,8 @@ export default function App() {
         prev.settings.caregiverRequirePin === nextSettings.caregiverRequirePin &&
         prev.settings.caregiverEarlyUnlockDateKey === nextSettings.caregiverEarlyUnlockDateKey &&
         prev.settings.caregiverEarlyUnlockIds === nextSettings.caregiverEarlyUnlockIds &&
+        prev.settings.caregiverBlockedLeaveDates === nextSettings.caregiverBlockedLeaveDates &&
+        prev.settings.caregiverBlockedLeaveNote === nextSettings.caregiverBlockedLeaveNote &&
         prev.settings.googleSheetUrl === nextSettings.googleSheetUrl &&
         prev.settings.googleSheetWebhookUrl === nextSettings.googleSheetWebhookUrl;
       if (!onlyMockChanged) {
@@ -2703,6 +2742,41 @@ export default function App() {
         >
           <FestivalAmbientBackdrop festival={festivalInfo.theme} />
 
+          {/* Top-right hidden 3-tap hotspot for Creator Login */}
+          <div className="fixed top-2.5 right-2.5 z-30">
+            {!creatorCornerButtonVisible ? (
+              <button
+                type="button"
+                onClick={handleCreatorCornerTap}
+                aria-label="พื้นที่มุมขวาบน"
+                className="w-16 h-16 rounded-2xl bg-transparent cursor-default focus:outline-none"
+              />
+            ) : (
+              <div className="flex items-center gap-1 bg-white/95 backdrop-blur-xs border-2 border-[#FCD34D] rounded-2xl p-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorCornerButtonVisible(false);
+                    setAdminPinMode('creator');
+                    setAdminPinOpen(true);
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#B45309] hover:bg-[#92400E] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>ล็อกอินผู้สร้าง</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreatorCornerButtonVisible(false)}
+                  aria-label="ซ่อนปุ่มล็อกอินผู้สร้าง"
+                  className="min-h-[38px] min-w-[34px] rounded-xl hover:bg-[#FFFBEB] text-[#7C4D33] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           <div
             className={`relative z-10 w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
               !isBearExpanded
@@ -2725,7 +2799,10 @@ export default function App() {
                 onOpenUsageGuide={() => setUsageGuideOpen(true)}
                 onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
                 onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
-                onSecretAdminTrigger={() => setAdminPinOpen(true)}
+                onSecretAdminTrigger={() => {
+                  setAdminPinMode('admin');
+                  setAdminPinOpen(true);
+                }}
               />
             )}
 
@@ -2760,7 +2837,10 @@ export default function App() {
                         onOpenUsageGuide={() => setUsageGuideOpen(true)}
                         onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
                         onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
-                        onSecretAdminTrigger={() => setAdminPinOpen(true)}
+                        onSecretAdminTrigger={() => {
+                          setAdminPinMode('admin');
+                          setAdminPinOpen(true);
+                        }}
                       />
                     }
                     members={state.members}
@@ -2965,6 +3045,7 @@ export default function App() {
           <AdminPinModal
             open={adminPinOpen}
             adminPin={state.settings.adminPin}
+            mode={adminPinMode}
             onClose={() => setAdminPinOpen(false)}
             onSuccess={(role) => {
               setAdminAccountRole(role);

@@ -192,7 +192,7 @@ export const AdminCaregiverLeaveSection: React.FC<AdminCaregiverLeaveSectionProp
         <div>
           <h3 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
             <UserCheck className="w-5 h-5 text-[#2563EB] shrink-0" />
-            <span>ศูนย์อนุมัติวันลา &amp; จัดคนเข้าแทนพี่เลี้ยง</span>
+            <span>รายละเอียดการส่งคำขอการลา</span>
             {pendingCount > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] border border-[#FB923C] text-[#C2410C] text-xs font-bold">
                 รออนุมัติ {pendingCount}

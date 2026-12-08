@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Info,
   KeyRound,
+  Lock,
   Pencil,
   Send,
   Trash2,
@@ -37,6 +38,8 @@ interface CaregiverAdvanceLeaveFormProps {
   caregiverLeaves: CaregiverLeaveRequest[];
   clock: EffectiveClock;
   lockedCaregiverId?: string;
+  blockedDates?: string[];
+  blockedDatesNote?: string;
   onSubmitLeave: (leave: CaregiverLeaveRequest) => void;
   onUpdateLeave: (leaveId: string, patch: CaregiverLeaveUpdatePatch) => void;
   onDeleteLeave: (leaveId: string) => void;
@@ -47,6 +50,8 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   caregiverLeaves,
   clock,
   lockedCaregiverId,
+  blockedDates = [],
+  blockedDatesNote,
   onSubmitLeave,
   onUpdateLeave,
   onDeleteLeave,
@@ -101,6 +106,19 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
     [selectedDates]
   );
 
+  const blockedDatesSet = useMemo(() => new Set(blockedDates), [blockedDates]);
+  const upcomingBlockedDates = useMemo(
+    () =>
+      Array.from(new Set(blockedDates))
+        .filter((d) => d >= clock.dateKey)
+        .sort(),
+    [blockedDates, clock.dateKey]
+  );
+  const hasBlockedSelectedDates = useMemo(
+    () => sortedSelectedDates.some((d) => blockedDatesSet.has(d)),
+    [sortedSelectedDates, blockedDatesSet]
+  );
+
   const consecutiveCheck = useMemo(
     () =>
       verifiedCaregiver && sortedSelectedDates.length > 0
@@ -153,6 +171,7 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   const handleTapLeaveDate = (dateKey: string) => {
     if (!verifiedCaregiver) return;
     if (isWeeklyOffDate(verifiedCaregiver.id, dateKey)) return;
+    if (blockedDatesSet.has(dateKey)) return;
     setSubmittedNotice(null);
 
     setSelectedDates((prev) => {
@@ -192,7 +211,7 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifiedCaregiver || sortedSelectedDates.length === 0) return;
-    if (exceedsAnnualQuota || consecutiveCheck.exceedsLimit) return;
+    if (exceedsAnnualQuota || consecutiveCheck.exceedsLimit || hasBlockedSelectedDates) return;
 
     const nowIso = new Date().toISOString();
     if (editingLeaveId) {
@@ -328,6 +347,36 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
         </div>
       )}
 
+      {/* Manager Locked Dates Warning Banner */}
+      {upcomingBlockedDates.length > 0 && (
+        <div className="rounded-2xl bg-[#FFF1F2] border-2 border-[#FDA4AF] px-4 py-3 text-xs text-[#9F1239] space-y-1.5">
+          <div className="font-display font-bold flex items-center gap-1.5">
+            <Lock className="w-4 h-4 text-[#E11D48] shrink-0" />
+            <span>
+              วันที่ผู้จัดการล็อคงดลา ({upcomingBlockedDates.length} วัน — ไม่สมควรหยุด)
+            </span>
+          </div>
+          {blockedDatesNote && blockedDatesNote.trim().length > 0 && (
+            <p className="font-semibold text-[#881337]">หมายเหตุ: {blockedDatesNote}</p>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {upcomingBlockedDates.slice(0, 12).map((d) => (
+              <span
+                key={d}
+                className="px-2 py-0.5 rounded-lg bg-white border border-[#FDA4AF] text-[11px] font-semibold text-[#BE123C] tabular-nums"
+              >
+                {formatThaiShortDate(d)}
+              </span>
+            ))}
+            {upcomingBlockedDates.length > 12 && (
+              <span className="px-2 py-0.5 text-[11px] font-semibold text-[#BE123C]">
+                +{upcomingBlockedDates.length - 12} วัน
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Cute Bear Calendar with Integrated Quota Summary (Single-Day Tap Only) */}
       <BearCaregiverCalendar
         todayDateKey={clock.dateKey}
@@ -335,6 +384,8 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
         selectedLeaveDates={sortedSelectedDates}
         leaveCaregiverId={verifiedCaregiver.id}
         onTapLeaveDate={handleTapLeaveDate}
+        blockedDates={blockedDates}
+        blockedDatesNote={blockedDatesNote}
         caregiverLeaves={caregiverLeaves}
         headerTitle={`ปฏิทินเลือกวันลา · ${verifiedCaregiver.nickname}`}
         headerSubtitle={`ล็อก${weeklyOffInfo ? weeklyOffInfo.thaiDay : 'วันหยุด'} (ไม่หักโควต้า) · แตะเลือกทีละวัน`}
@@ -385,8 +436,13 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
             ))}
           </div>
 
-          {(exceedsAnnualQuota || consecutiveCheck.exceedsLimit) && (
+          {(exceedsAnnualQuota || consecutiveCheck.exceedsLimit || hasBlockedSelectedDates) && (
             <div className="space-y-1.5 pt-2 border-t border-[#FCE7F3] text-xs">
+              {hasBlockedSelectedDates && (
+                <div className="rounded-xl px-3 py-2 bg-[#FFF1F2] border border-[#FB7185] text-[#9F1239] font-semibold">
+                  🔒 มีวันที่ผู้จัดการล็อคงดลาอยู่ในรายการที่เลือก กรุณาเอาวันที่ล็อคสีแดงออกก่อนส่งนะคะ
+                </div>
+              )}
               {exceedsAnnualQuota && (
                 <div className="rounded-xl px-3 py-2 bg-[#FFF1F2] border border-[#FB7185] text-[#9F1239] font-semibold">
                   ❌ เกินโควต้า 30 วัน/ปี (คงเหลือ {quotaSummary.remaining} วัน แต่เลือก{' '}
@@ -456,7 +512,10 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
         <button
           type="submit"
           disabled={
-            sortedSelectedDates.length === 0 || exceedsAnnualQuota || consecutiveCheck.exceedsLimit
+            sortedSelectedDates.length === 0 ||
+            exceedsAnnualQuota ||
+            consecutiveCheck.exceedsLimit ||
+            hasBlockedSelectedDates
           }
           className={`flex-1 min-h-[48px] px-5 py-3 rounded-2xl disabled:opacity-45 text-white font-display font-bold text-sm @tablet:text-base inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:cursor-not-allowed transition-colors ${
             editingLeaveId

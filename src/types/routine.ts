@@ -170,6 +170,8 @@ export interface AppSettings {
   caregiverLineNotifyEnabled: boolean; // ส่งแจ้งเตือน/ภาพถ่ายเข้า-ออกงานพี่เลี้ยงเข้า LINE OA
   caregiverEarlyUnlockDateKey?: string; // YYYY-MM-DD ที่ผู้จัดการ/ผู้สร้างปลดล็อคให้เข้างานก่อนเวลาได้
   caregiverEarlyUnlockIds?: string[]; // รายชื่อ ID พี่เลี้ยงที่ได้รับสิทธิ์เข้างานก่อนเวลาของวันนั้น
+  caregiverBlockedLeaveDates?: string[]; // วันที่ผู้จัดการล็อคว่าไม่สมควรหยุด (ห้ามแจ้งลา)
+  caregiverBlockedLeaveNote?: string; // หมายเหตุแจ้งเตือนจากผู้จัดการสำหรับวันที่งดลา
   googleSheetId: string; // Non-secret Google Spreadsheet ID created or linked by user
   googleSheetTitle: string; // Friendly title of the linked Google Spreadsheet
   googleSheetUrl: string; // Direct URL to open the linked Google Spreadsheet

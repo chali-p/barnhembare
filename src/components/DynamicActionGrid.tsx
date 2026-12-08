@@ -42,6 +42,10 @@ import { MemberAvatar } from './MemberAvatar';
 
 const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
 
+function shouldAutoHideWhenAllCompleted(action: ActionDefinition): boolean {
+  return action.id !== 'deposit_charge' && !action.isAlwaysAvailable;
+}
+
 interface DynamicActionGridProps {
   schedule: ActiveScheduleContext;
   clock: EffectiveClock;
@@ -453,42 +457,60 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
       )}
 
       {/* Active Dynamic Schedule Buttons with Direct Member Roster */}
-      <div
-        className={`grid gap-4 items-stretch ${
-          schedule.activeActions.length === 1
-            ? 'grid-cols-1'
-            : 'grid-cols-1 @desktop:grid-cols-2'
-        }`}
-      >
-        {schedule.activeActions.length > 0 ? (
-          schedule.activeActions.map((action) => {
-            const counts = getDoneCount(action.id);
-            const eligibleMembers = members.filter((m) =>
-              isMemberAllowedForAction(m, action.id, permissions, schedule.isSaturdayFreeDay)
-            );
-            const filteredMembers = eligibleMembers.filter((m) => {
-              if (selectedMemberId !== 'all') {
-                return m.id === selectedMemberId;
-              }
-              if (teamFilter === 'pending') {
-                return (
-                  action.id === 'deposit_charge' ||
-                  !hasDoneActionToday(logs, m.id, action.id, clock.dateKey)
+      {(() => {
+        const visibleActions: ActionDefinition[] = [];
+        const hiddenCompletedActions: { action: ActionDefinition; total: number }[] = [];
+
+        for (const act of schedule.activeActions) {
+          const c = getDoneCount(act.id);
+          if (
+            shouldAutoHideWhenAllCompleted(act) &&
+            c.total > 0 &&
+            c.completed >= c.total
+          ) {
+            hiddenCompletedActions.push({ action: act, total: c.total });
+          } else {
+            visibleActions.push(act);
+          }
+        }
+
+        return (
+          <div
+            className={`grid gap-4 items-stretch ${
+              visibleActions.length <= 1
+                ? 'grid-cols-1'
+                : 'grid-cols-1 @desktop:grid-cols-2'
+            }`}
+          >
+            {visibleActions.length > 0 ? (
+              visibleActions.map((action) => {
+                const counts = getDoneCount(action.id);
+                const eligibleMembers = members.filter((m) =>
+                  isMemberAllowedForAction(m, action.id, permissions, schedule.isSaturdayFreeDay)
                 );
-              }
-              if (teamFilter !== 'all') {
-                return m.team === teamFilter;
-              }
-              return true;
-            });
-            const verificationMode = permissions[action.id]?.verificationMode ?? 'pin';
-            const cameraAllowed =
-              verificationMode === 'both' || verificationMode === 'camera';
-            const isPrimaryForest =
-              action.category === 'phone' ||
-              action.id === 'go_school_junior' ||
-              action.id === 'go_school_senior';
-            const isSingleAction = schedule.activeActions.length === 1;
+                const filteredMembers = eligibleMembers.filter((m) => {
+                  if (selectedMemberId !== 'all') {
+                    return m.id === selectedMemberId;
+                  }
+                  if (teamFilter === 'pending') {
+                    return (
+                      action.id === 'deposit_charge' ||
+                      !hasDoneActionToday(logs, m.id, action.id, clock.dateKey)
+                    );
+                  }
+                  if (teamFilter !== 'all') {
+                    return m.team === teamFilter;
+                  }
+                  return true;
+                });
+                const verificationMode = permissions[action.id]?.verificationMode ?? 'pin';
+                const cameraAllowed =
+                  verificationMode === 'both' || verificationMode === 'camera';
+                const isPrimaryForest =
+                  action.category === 'phone' ||
+                  action.id === 'go_school_junior' ||
+                  action.id === 'go_school_senior';
+                const isSingleAction = visibleActions.length === 1;
 
             return (
               <div
@@ -771,17 +793,35 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               </div>
             );
           })
-        ) : (
-          !schedule.isSaturdayFreeDay && (
-            <div className="bg-white/90 border-2 border-[#B7E4CE] rounded-3xl p-5 flex flex-col justify-center text-center">
-              <p className="font-display font-semibold text-base text-[#1D2D26]">
-                ขณะนี้ยังไม่อยู่ในช่วงเวลาปุ่มเช็คอินหลัก
-              </p>
-              <p className="text-sm text-[#52645B] mt-1">{schedule.upcomingHint}</p>
-            </div>
-          )
-        )}
-      </div>
+            ) : hiddenCompletedActions.length > 0 ? (
+              <div className="bg-[#ECFDF5] border-2 border-[#6EE7B7] rounded-3xl p-5 flex flex-col items-center justify-center text-center gap-1.5">
+                <div className="inline-flex items-center gap-1.5 font-display font-bold text-base text-[#047857]">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>เช็คอินครบทุกคนแล้ว!</span>
+                </div>
+                <p className="text-xs @tablet:text-sm text-[#065F46]">
+                  {hiddenCompletedActions
+                    .map((item) => `${item.action.shortLabel} (${item.total}/${item.total} คน)`)
+                    .join(' · ')}{' '}
+                  ครบเรียบร้อยแล้ว
+                </p>
+                {schedule.upcomingHint && (
+                  <p className="text-xs text-[#047857]/90 mt-0.5">{schedule.upcomingHint}</p>
+                )}
+              </div>
+            ) : (
+              !schedule.isSaturdayFreeDay && (
+                <div className="bg-white/90 border-2 border-[#B7E4CE] rounded-3xl p-5 flex flex-col justify-center text-center">
+                  <p className="font-display font-semibold text-base text-[#1D2D26]">
+                    ขณะนี้ยังไม่อยู่ในช่วงเวลาปุ่มเช็คอินหลัก
+                  </p>
+                  <p className="text-sm text-[#52645B] mt-1">{schedule.upcomingHint}</p>
+                </div>
+              )
+            )}
+          </div>
+        );
+      })()}
     </section>
   );
 };

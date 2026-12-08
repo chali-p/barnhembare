@@ -8,6 +8,7 @@ export type AdminAccountRole = 'admin' | 'creator';
 interface AdminPinModalProps {
   open: boolean;
   adminPin: string;
+  mode?: 'admin' | 'creator';
   onClose: () => void;
   onSuccess: (role: AdminAccountRole) => void;
 }
@@ -15,6 +16,7 @@ interface AdminPinModalProps {
 export const AdminPinModal: React.FC<AdminPinModalProps> = ({
   open,
   adminPin,
+  mode = 'admin',
   onClose,
   onSuccess,
 }) => {
@@ -31,6 +33,18 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
   useEffect(() => {
     if (!open || pin.length !== 4) return;
+    if (mode === 'creator') {
+      if (pin === CREATOR_DEFAULT_PIN) {
+        onSuccess('creator');
+        setPin('');
+      } else {
+        setError('รหัส PIN ผู้สร้างไม่ถูกต้อง');
+        setShakeKey((k) => k + 1);
+        const t = window.setTimeout(() => setPin(''), 300);
+        return () => window.clearTimeout(t);
+      }
+      return;
+    }
     if (pin === CREATOR_DEFAULT_PIN) {
       onSuccess('creator');
       setPin('');
@@ -43,9 +57,11 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
       const t = window.setTimeout(() => setPin(''), 300);
       return () => window.clearTimeout(t);
     }
-  }, [pin, open, adminPin, onSuccess]);
+  }, [pin, open, adminPin, mode, onSuccess]);
 
   if (!open) return null;
+
+  const isCreatorMode = mode === 'creator';
 
   return (
     <div
@@ -55,11 +71,21 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
       aria-labelledby="admin-pin-title"
     >
       <div className="w-full @tablet:max-w-md bg-white border-2 border-[#FCE7F3] rounded-t-3xl @tablet:rounded-3xl shadow-2xl max-h-[92%] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-4 @tablet:px-5 py-3.5 @tablet:py-4 border-b border-[#FCE7F3] bg-[#FDF2F8] shrink-0">
+        <div
+          className={`flex items-center justify-between px-4 @tablet:px-5 py-3.5 @tablet:py-4 border-b shrink-0 ${
+            isCreatorMode
+              ? 'border-[#FDE68A] bg-[#FFFBEB]'
+              : 'border-[#FCE7F3] bg-[#FDF2F8]'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
-            <ShieldCheck className="w-5 h-5 text-[#DB2777] shrink-0" />
+            <ShieldCheck
+              className={`w-5 h-5 shrink-0 ${
+                isCreatorMode ? 'text-[#B45309]' : 'text-[#DB2777]'
+              }`}
+            />
             <h2 id="admin-pin-title" className="font-display font-bold text-base text-[#4A2511] truncate">
-              เข้าสู่ระบบผู้ดูแล
+              {isCreatorMode ? 'เข้าสู่ระบบผู้สร้าง (Creator)' : 'เข้าสู่ระบบผู้จัดการ'}
             </h2>
           </div>
           <button
@@ -81,8 +107,12 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
             }}
             errorMessage={error}
             shakeKey={shakeKey}
-            label="กรอกรหัส PIN ของผู้จัดการ"
-            helperText="สำหรับตั้งค่าสิทธิ์ปุ่ม สมาชิก โหมดวัน และดูรายงาน"
+            label={isCreatorMode ? 'กรอกรหัส PIN ของผู้สร้าง' : 'กรอกรหัส PIN ของผู้จัดการ'}
+            helperText={
+              isCreatorMode
+                ? 'สำหรับผู้สร้างระบบ (กล้อง & ซิงก์ Sheet และการตั้งค่าทั้งหมด)'
+                : 'สำหรับตั้งค่าสิทธิ์ปุ่ม สมาชิก โหมดวัน และดูรายงาน'
+            }
           />
         </div>
       </div>
