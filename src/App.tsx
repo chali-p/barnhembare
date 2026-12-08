@@ -1094,7 +1094,7 @@ export default function App() {
     async (
       logId: string,
       meta?: CaregiverAttendanceSubmissionMeta,
-      options?: { isAdminOverride?: boolean }
+      options?: { isAdminOverride?: boolean; autoNote?: string }
     ): Promise<CaregiverAttendanceSyncResult> => {
       const effectiveNowMs = getEffectiveTimestampMs(clock);
       const targetLog = state.caregiverLogs.find((l) => l.id === logId);
@@ -1140,12 +1140,17 @@ export default function App() {
       const computedWorkedMin = targetLog
         ? Math.max(0, Math.round((effectiveNowMs - targetLog.clockInMs) / 60000))
         : 480;
-      const nextNote =
+      const baseNote =
         meta?.method === 'camera'
           ? targetLog?.note
             ? `${targetLog.note} · ออกงานด้วยกล้อง`
             : 'ออกงานพร้อมภาพถ่ายกล้อง barnhem'
           : targetLog?.note;
+      const nextNote = options?.autoNote
+        ? baseNote
+          ? `${baseNote} · ${options.autoNote}`
+          : options.autoNote
+        : baseNote;
 
       setState((prev) => ({
         ...prev,
@@ -2146,7 +2151,30 @@ export default function App() {
       if (hasZeroLoginWebhook && updatedLeave) {
         void pushCaregiverLeavesViaWebhook(state.settings.googleSheetWebhookUrl, [updatedLeave]);
       }
-      if (patch.status === 'approved') {
+
+      // Auto clock-out when Admin/Creator approves an urgent leave while caregiver is currently clocked in
+      if (patch.status === 'approved' && updatedLeave) {
+        const activeShiftLog =
+          updatedLeave.formKind === 'urgent'
+            ? state.caregiverLogs.find(
+                (l) =>
+                  l.caregiverId === updatedLeave.caregiverId &&
+                  l.status === 'on_duty' &&
+                  updatedLeave.dates.includes(l.dateKey)
+              )
+            : undefined;
+
+        if (activeShiftLog) {
+          const reasonSuffix = updatedLeave.reason ? `: ${updatedLeave.reason}` : '';
+          void handleCaregiverClockOut(activeShiftLog.id, undefined, {
+            isAdminOverride: true,
+            autoNote: `ออกงานอัตโนมัติ (แอดมินอนุญาตลางานด่วน 10 วิ${reasonSuffix})`,
+          });
+          setToastMessage(
+            `อนุมัติลางานด่วนและลงเวลาออกงานให้ ${updatedLeave.caregiverNickname} อัตโนมัติเรียบร้อยแล้ว`
+          );
+          return;
+        }
         setToastMessage('อนุมัติใบลาพี่เลี้ยงเรียบร้อยแล้ว (ซิงก์ทุกเครื่องทันที)');
       } else if (patch.status === 'cancelled') {
         setToastMessage('ยกเลิกใบลาพี่เลี้ยงเรียบร้อยแล้ว');
@@ -2156,7 +2184,13 @@ export default function App() {
         setToastMessage('แก้ไขข้อมูลวันลาเรียบร้อยแล้ว (ซิงก์ทุกเครื่องทันที)');
       }
     },
-    [state.caregiverLeaves, hasZeroLoginWebhook, state.settings.googleSheetWebhookUrl]
+    [
+      state.caregiverLeaves,
+      state.caregiverLogs,
+      hasZeroLoginWebhook,
+      state.settings.googleSheetWebhookUrl,
+      handleCaregiverClockOut,
+    ]
   );
 
   const handleDeleteCaregiverLeave = useCallback((leaveId: string) => {
@@ -2772,6 +2806,10 @@ export default function App() {
             sharedSheetViewUrl={effectiveSheetViewUrl}
             googleUserEmail={googleUserEmail}
             onClose={() => setCaregiverModalOpen(false)}
+            onLogoutToBearHome={() => {
+              setCaregiverModalOpen(false);
+              setIsBearExpanded(false);
+            }}
             onClockIn={handleCaregiverClockIn}
             onClockOut={handleCaregiverClockOut}
             onUpdateCaregiver={handleUpdateCaregiver}

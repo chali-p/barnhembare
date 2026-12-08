@@ -109,12 +109,42 @@
   animation: festival-ambient-float 5.5s ease-in-out infinite;
 }
 
+@keyframes winter-snow-fall {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate3d(var(--snow-sway, 18px), 20vh, 0) rotate(45deg);
+  }
+  50% {
+    transform: translate3d(calc(var(--snow-sway, 18px) * -0.75), 52vh, 0) rotate(95deg);
+  }
+  75% {
+    transform: translate3d(var(--snow-sway, 18px), 84vh, 0) rotate(140deg);
+  }
+  100% {
+    transform: translate3d(0, 114vh, 0) rotate(180deg);
+  }
+}
+
+.animate-winter-snow {
+  will-change: transform;
+  animation-name: winter-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-shake,
   .animate-mode-blink,
   .animate-pending-blink,
   .animate-festival-ambient {
     animation: none;
+  }
+
+  .animate-winter-snow {
+    animation: none;
+    display: none;
   }
 }
 

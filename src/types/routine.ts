@@ -220,7 +220,8 @@ export type CaregiverUrgentLeaveType =
   | 'sudden' // ลากะทันหัน
   | 'sick' // ลาป่วย
   | 'personal' // ลากิจ
-  | 'swap_shift'; // แลกกะ
+  | 'swap_shift' // แลกกะ
+  | 'early_exit'; // ลางานด่วน 10 วิ (ออกก่อนเวลา · บริษัทอนุญาตไม่หักวันลา)
 
 export type CaregiverLeaveType = CaregiverAdvanceLeaveType | CaregiverUrgentLeaveType;
 

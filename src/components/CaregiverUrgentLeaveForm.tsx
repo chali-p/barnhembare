@@ -33,6 +33,7 @@ interface CaregiverUrgentLeaveFormProps {
   caregivers: Caregiver[];
   clock: EffectiveClock;
   settings: AppSettings;
+  lockedCaregiverId?: string;
   /** If submitted directly by Admin/Manager, records immediately with blue admin_recorded status */
   isAdminDirect?: boolean;
   onSubmitLeave: (leave: CaregiverLeaveRequest) => void;
@@ -42,10 +43,11 @@ export const CaregiverUrgentLeaveForm: React.FC<CaregiverUrgentLeaveFormProps> =
   caregivers,
   clock,
   settings,
+  lockedCaregiverId,
   isAdminDirect = false,
   onSubmitLeave,
 }) => {
-  const [caregiverId, setCaregiverId] = useState<string>(caregivers[0]?.id ?? '');
+  const [caregiverId, setCaregiverId] = useState<string>(lockedCaregiverId ?? caregivers[0]?.id ?? '');
   const [dateKey, setDateKey] = useState<string>(clock.dateKey);
   const [leaveType, setLeaveType] = useState<CaregiverUrgentLeaveType>('sudden');
   const [period, setPeriod] = useState<CaregiverUrgentPeriod>('full_day');
@@ -57,9 +59,10 @@ export const CaregiverUrgentLeaveForm: React.FC<CaregiverUrgentLeaveFormProps> =
   const todayKey = clock.dateKey;
   const tomorrowKey = useMemo(() => addDaysToDateKey(clock.dateKey, 1), [clock.dateKey]);
 
+  const effectiveCaregiverId = lockedCaregiverId ?? caregiverId;
   const selectedCaregiver = useMemo(
-    () => caregivers.find((c) => c.id === caregiverId) ?? caregivers[0] ?? null,
-    [caregivers, caregiverId]
+    () => caregivers.find((c) => c.id === effectiveCaregiverId) ?? caregivers[0] ?? null,
+    [caregivers, effectiveCaregiverId]
   );
 
   const impact = useMemo(
@@ -143,35 +146,44 @@ export const CaregiverUrgentLeaveForm: React.FC<CaregiverUrgentLeaveFormProps> =
         </div>
       )}
 
-      {/* 1. Pick Caregiver */}
+      {/* 1. Caregiver Identity (Locked to logged-in employee unless Admin) */}
       <div className="space-y-2">
         <label className="block font-display font-bold text-xs @tablet:text-sm text-[#4A2511]">
-          1. เลือกชื่อพี่เลี้ยงที่ขอลา
+          {lockedCaregiverId ? '1. ผู้แจ้งลางานด่วน' : '1. เลือกชื่อพี่เลี้ยงที่ขอลา'}
         </label>
-        <div className="grid grid-cols-2 @tablet:grid-cols-4 gap-2">
-          {caregivers.map((cg) => {
-            const active = cg.id === selectedCaregiver?.id;
-            return (
-              <button
-                key={cg.id}
-                type="button"
-                onClick={() => {
-                  setCaregiverId(cg.id);
-                  if (replacementId === cg.id) setReplacementId('manager_assign');
-                  setSuccessMsg(null);
-                }}
-                className={`min-h-[48px] px-3 py-2 rounded-2xl border-2 font-display font-bold text-xs @tablet:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#EA580C] border-[#C2410C] text-white shadow-xs'
-                    : 'bg-white border-[#FDE68A] text-[#4A2511] hover:bg-[#FFFBEB]'
-                }`}
-              >
-                <span className="text-base">{cg.emoji}</span>
-                <span>{cg.nickname}</span>
-              </button>
-            );
-          })}
-        </div>
+        {lockedCaregiverId && selectedCaregiver ? (
+          <div className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#FFF7ED] border-2 border-[#EA580C] text-[#7C2D12] font-display font-bold text-sm flex items-center gap-2.5">
+            <span className="text-lg">{selectedCaregiver.emoji}</span>
+            <span>
+              {selectedCaregiver.nickname} ({selectedCaregiver.englishName})
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 @tablet:grid-cols-4 gap-2">
+            {caregivers.map((cg) => {
+              const active = cg.id === selectedCaregiver?.id;
+              return (
+                <button
+                  key={cg.id}
+                  type="button"
+                  onClick={() => {
+                    setCaregiverId(cg.id);
+                    if (replacementId === cg.id) setReplacementId('manager_assign');
+                    setSuccessMsg(null);
+                  }}
+                  className={`min-h-[48px] px-3 py-2 rounded-2xl border-2 font-display font-bold text-xs @tablet:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#EA580C] border-[#C2410C] text-white shadow-xs'
+                      : 'bg-white border-[#FDE68A] text-[#4A2511] hover:bg-[#FFFBEB]'
+                  }`}
+                >
+                  <span className="text-base">{cg.emoji}</span>
+                  <span>{cg.nickname}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 2. Pick Date (Today / Tomorrow / Custom) */}

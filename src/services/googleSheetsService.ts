@@ -498,6 +498,7 @@ const LEAVE_TYPE_THAI: Record<CaregiverLeaveType, string> = {
   sudden: 'ลากะทันหัน',
   sick: 'ลาป่วย',
   swap_shift: 'แลกกะ',
+  early_exit: 'ลาด่วน 10 วิ (ขอออกก่อนเวลา)',
 };
 
 const LEAVE_STATUS_THAI: Record<CaregiverLeaveStatus, string> = {

@@ -103,6 +103,7 @@ export const URGENT_REASON_SHORTCUTS = [
 ];
 
 export function getLeaveTypeLabel(type: CaregiverLeaveType): string {
+  if (type === 'early_exit') return 'ลาด่วน 10 วิ (ขอออกก่อนเวลา)';
   const adv = ADVANCE_LEAVE_TYPE_OPTIONS.find((o) => o.id === type);
   if (adv) return adv.label;
   const urg = URGENT_LEAVE_TYPE_OPTIONS.find((o) => o.id === type);
@@ -377,8 +378,8 @@ export function getCaregiversMonthlyLeaveStats(
       const daysInMonth = l.dates.filter((d) => d.startsWith(yearMonth)).length;
       if (daysInMonth === 0) return;
 
-      if (l.leaveType === 'swap_shift') {
-        // Swap shift doesn't deduct leave days
+      if (l.leaveType === 'swap_shift' || l.leaveType === 'early_exit' || l.quotaDays === 0) {
+        // Swap shift or company-permitted 0-quota urgent exit doesn't deduct leave days
       } else if (l.formKind === 'urgent' && l.urgentPeriod === 'half_morning' && daysInMonth === 1) {
         monthLeaveDays += 0.5;
       } else {

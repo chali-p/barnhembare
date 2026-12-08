@@ -44,6 +44,7 @@ interface CaregiverActionPermissionsTabProps {
   onUpdateCustomAction: (updated: CustomAction) => void;
   onDeleteCustomAction: (actionId: ActionId) => void;
   onOpenAddCustomAction: () => void;
+  preUnlockedBy?: string;
   activeOffHoursCount?: number;
   onOpenOffHours?: () => void;
 }
@@ -60,14 +61,22 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   onUpdateCustomAction,
   onDeleteCustomAction,
   onOpenAddCustomAction,
+  preUnlockedBy,
   activeOffHoursCount = 0,
   onOpenOffHours,
 }) => {
-  const [unlocked, setUnlocked] = useState(false);
-  const [unlockedBy, setUnlockedBy] = useState('');
+  const [unlocked, setUnlocked] = useState(Boolean(preUnlockedBy));
+  const [unlockedBy, setUnlockedBy] = useState(preUnlockedBy ?? '');
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
+
+  useEffect(() => {
+    if (preUnlockedBy) {
+      setUnlocked(true);
+      setUnlockedBy(preUnlockedBy);
+    }
+  }, [preUnlockedBy]);
 
   // Inline edit state
   const [editingActionId, setEditingActionId] = useState<ActionId | null>(null);
@@ -289,7 +298,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
             ตั้งค่าสิทธิ์ปุ่มคำสั่งทั้งหมด (สำหรับพี่เลี้ยงทุกคน)
           </h3>
           <p className="text-xs text-[#7C4D33]">
-            กรอกรหัส PIN พี่เลี้ยง 4 หลักของท่าน หรือรหัสแอดมิน เพื่อแก้ไขสิทธิ์ ชื่อปุ่ม ข้อความ และช่วงเวลาของทุกปุ่มคำสั่ง
+            กรอกรหัส PIN พี่เลี้ยง 4 หลักของท่าน เพื่อแก้ไขสิทธิ์ ชื่อปุ่ม ข้อความ และช่วงเวลาของทุกปุ่มคำสั่ง
           </p>
         </div>
 

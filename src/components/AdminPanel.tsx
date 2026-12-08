@@ -614,7 +614,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'caregivers', label: 'พี่เลี้ยง & เวร', Icon: Briefcase },
     { id: 'permissions', label: 'สิทธิ์ปุ่มคำสั่ง', Icon: SlidersHorizontal },
     { id: 'members', label: 'สมาชิก & โปรไฟล์', Icon: Users },
-    { id: 'line_camera', label: 'กล้อง & ซิงก์ / Sheet', Icon: MessageSquareShare },
+    ...(adminRole === 'creator'
+      ? [{ id: 'line_camera' as const, label: 'กล้อง & ซิงก์ / Sheet', Icon: MessageSquareShare }]
+      : []),
     { id: 'faq', label: 'ถามไวตอบไว', Icon: MessageCircleQuestion },
     { id: 'reports', label: 'รายงาน & Excel / Sheet', Icon: FileBarChart2 },
   ];
@@ -956,6 +958,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="max-w-6xl mx-auto px-3.5 @tablet:px-6 pb-3 flex items-center gap-1.5 overflow-x-auto">
           {tabs.map(({ id, label, Icon }) => {
             const active = activeTab === id;
+            const pendingCount =
+              id === 'caregivers'
+                ? caregiverLeaves.filter((l) => l.status === 'pending').length
+                : 0;
             return (
               <button
                 key={id}
@@ -969,6 +975,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span>{label}</span>
+                {pendingCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+                      active ? 'bg-[#FB923C] text-white' : 'bg-[#EA580C] text-white'
+                    }`}
+                  >
+                    รออนุมัติ {pendingCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -3269,8 +3284,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </section>
           </div>
         )}
-        {/* ================= TAB 6: CAMERA, LINE OA & GOOGLE SHEETS ================= */}
-        {activeTab === 'line_camera' && (
+        {/* ================= TAB 6: CAMERA, LINE OA & GOOGLE SHEETS (CREATOR ONLY) ================= */}
+        {activeTab === 'line_camera' && adminRole === 'creator' && (
           <AdminLineCameraTab
             settings={settings}
             internetTimeSynced={internetTimeSynced}

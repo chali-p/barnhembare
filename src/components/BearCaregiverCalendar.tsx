@@ -32,6 +32,16 @@ interface BearCaregiverCalendarProps {
   /** Optional subtitle inside the cute bear header */
   headerTitle?: string;
   headerSubtitle?: string;
+  /** Optional integrated annual leave quota summary inside the calendar */
+  quotaSummary?: {
+    year: number;
+    remaining: number;
+    quota: number;
+    usedApproved: number;
+    usedPending: number;
+  };
+  onClearSelectedDates?: () => void;
+  onSwitchCaregiver?: () => void;
 }
 
 export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
@@ -47,6 +57,9 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
   caregiverLeaves = [],
   headerTitle,
   headerSubtitle,
+  quotaSummary,
+  onClearSelectedDates,
+  onSwitchCaregiver,
 }) => {
   const initialDate = useMemo(() => parseDateKey(selectedDateKey || todayDateKey), [selectedDateKey, todayDateKey]);
   const [viewYear, setViewYear] = useState<number>(() => initialDate.getFullYear());
@@ -204,8 +217,49 @@ export const BearCaregiverCalendar: React.FC<BearCaregiverCalendarProps> = ({
             >
               วันนี้
             </button>
+            {onSwitchCaregiver && (
+              <button
+                type="button"
+                onClick={onSwitchCaregiver}
+                className="h-8 px-2.5 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#F9A8D4] text-[#7C4D33] text-[11px] font-display font-semibold cursor-pointer whitespace-nowrap"
+              >
+                ออกจากระบบ
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Integrated Compact Quota Summary Strip inside Calendar */}
+        {quotaSummary && (
+          <div className="px-3.5 @tablet:px-5 py-2.5 bg-[#FFFDF7] border-b border-[#FEF3C7] flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] font-display font-bold">
+                <span className="text-[11px] font-medium text-[#115E59]">
+                  คงเหลือปี {quotaSummary.year + 543}:
+                </span>
+                <span>
+                  {quotaSummary.remaining}/{quotaSummary.quota} วัน
+                </span>
+              </span>
+              <span className="text-[#047857] font-semibold">
+                อนุมัติแล้ว <strong>{quotaSummary.usedApproved}</strong> วัน
+              </span>
+              <span className="text-[#C2410C] font-semibold">
+                รออนุมัติ <strong>{quotaSummary.usedPending}</strong> วัน
+              </span>
+            </div>
+
+            {selectedLeaveDates.length > 0 && onClearSelectedDates && (
+              <button
+                type="button"
+                onClick={onClearSelectedDates}
+                className="text-[11px] font-display font-semibold text-[#BE123C] hover:underline cursor-pointer"
+              >
+                ล้างวันที่เลือก ({selectedLeaveDates.length} วัน)
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Calendar Grid */}
         <div className="p-3 @tablet:p-4">

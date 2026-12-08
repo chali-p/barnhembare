@@ -317,9 +317,7 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
                 </g>
                 <ellipse cx="147" cy="96" rx="10" ry="6" fill="#F9A8D4" opacity="0.65" />
 
-                {/* Cream Snout */}
-                <ellipse cx="110" cy="97" rx="22" ry="16" fill="#FFFBEB" />
-                {/* INTERACTIVE CUTE NOSE — Opens Caregiver Bear Calendar, Clock-In/Out & Leave Forms */}
+                {/* INTERACTIVE CREAM SNOUT, NOSE & SMILE (CENTER FACE) — Opens Caregiver Portal */}
                 <g
                   onClick={(e) => {
                     e.stopPropagation();
@@ -333,10 +331,19 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
                       onOpenCaregiverModal();
                     }
                   }}
-                  aria-label="มุมพี่เลี้ยง: ปฏิทินน้องหมี เข้า–ออกงาน นอกเวลางาน และแจ้งลางาน (จมูกน้องหมี)"
+                  aria-label="มุมพี่เลี้ยง: เข้า–ออกงาน นอกเวลางาน และแจ้งลางาน (จมูกและปากกลางหน้าน้องหมี)"
                   className="cursor-pointer group focus:outline-none"
                 >
-                  <title>จมูกน้องหมี (พี่เลี้ยง): เข้า–ออกงาน นอกเวลางาน แจ้งลา และตั้งค่าปุ่ม</title>
+                  <title>จมูกและปากกลางหน้าน้องหมี (พี่เลี้ยง): เข้า–ออกงาน แจ้งลางาน</title>
+                  {/* Cream Snout */}
+                  <ellipse
+                    cx="110"
+                    cy="97"
+                    rx="22"
+                    ry="16"
+                    fill="#FFFBEB"
+                    className="transition-colors duration-150 group-hover:fill-[#FEF3C7]"
+                  />
                   <ellipse
                     cx="110"
                     cy="91"
@@ -346,18 +353,18 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
                     className="transition-transform duration-150 origin-[110px_91px] group-hover:scale-115 group-hover:fill-[#7C2D12]"
                   />
                   <ellipse cx="108" cy="89.5" rx="2" ry="1.2" fill="#FFFFFF" opacity="0.75" />
-                  {/* Generous transparent hitbox centered on nose (non-overlapping with eyes/cheeks) */}
-                  <circle cx="110" cy="91" r="14" fill="transparent" />
+                  {/* Warm Smile */}
+                  <path
+                    d="M110 96.5 L110 101 M102 101 Q106 106 110 101 Q114 106 118 101"
+                    fill="none"
+                    stroke="#4A2511"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {/* Generous transparent hitbox covering the entire center muzzle/snout */}
+                  <ellipse cx="110" cy="97" rx="25" ry="19" fill="transparent" />
                 </g>
-                {/* Warm Smile */}
-                <path
-                  d="M110 96.5 L110 101 M102 101 Q106 106 110 101 Q114 106 118 101"
-                  fill="none"
-                  stroke="#4A2511"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
 
                 {/* Left Eye (normal, non-trigger) */}
                 <g>

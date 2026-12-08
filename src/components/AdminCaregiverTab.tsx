@@ -385,6 +385,19 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
         )}
       </section>
 
+      {/* Caregiver Leave Approval Queue, Urgent 10s Form, Direct Blue Record & Monthly/30-Day Quota Stats */}
+      <section className="bg-white border-2 border-[#BFDBFE] rounded-3xl p-4 @tablet:p-6">
+        <AdminCaregiverLeaveSection
+          caregivers={caregivers}
+          caregiverLeaves={caregiverLeaves}
+          clock={clock}
+          settings={settings}
+          onAddLeave={onAddCaregiverLeave}
+          onUpdateLeave={onUpdateCaregiverLeave}
+          onDeleteLeave={onDeleteCaregiverLeave}
+        />
+      </section>
+
       {/* Admin / Creator Early Clock-In Unlock Section */}
       {(() => {
         const earlyCandidates = summary.statuses.filter(
@@ -894,19 +907,6 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
             </div>
           </div>
         )}
-      </section>
-
-      {/* Caregiver Leave Approval Queue, Urgent 10s Form, Direct Blue Record & Monthly/30-Day Quota Stats */}
-      <section className="bg-white border-2 border-[#BFDBFE] rounded-3xl p-4 @tablet:p-6">
-        <AdminCaregiverLeaveSection
-          caregivers={caregivers}
-          caregiverLeaves={caregiverLeaves}
-          clock={clock}
-          settings={settings}
-          onAddLeave={onAddCaregiverLeave}
-          onUpdateLeave={onUpdateCaregiverLeave}
-          onDeleteLeave={onDeleteCaregiverLeave}
-        />
       </section>
 
       {/* Caregiver Shift Rules, LINE Notification & Visible PINs */}

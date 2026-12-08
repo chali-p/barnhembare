@@ -430,11 +430,15 @@ export const AdminCaregiverLeaveSection: React.FC<AdminCaregiverLeaveSectionProp
                             ? formatThaiShortDate(lv.startDate)
                             : `${formatThaiShortDate(lv.startDate)} – ${formatThaiShortDate(lv.endDate)}`}
                         </strong>{' '}
-                        ({lv.quotaDays} วัน)
+                        {lv.leaveType === 'early_exit' || lv.quotaDays === 0
+                          ? '(ไม่หักวันลา · บริษัทอนุญาต)'
+                          : `(${lv.quotaDays} วัน)`}
                       </span>
                       <span className="inline-flex items-center gap-1 text-[11px] text-[#7C4D33]">
                         <Clock className="w-3 h-3" />
-                        แจ้งล่วงหน้า {lv.noticeDays} วัน
+                        {lv.leaveType === 'early_exit'
+                          ? `ส่งคำขอเวลา ${lv.urgentFromTime || '-'} น.`
+                          : `แจ้งล่วงหน้า ${lv.noticeDays} วัน`}
                       </span>
                     </div>
 
@@ -468,6 +472,11 @@ export const AdminCaregiverLeaveSection: React.FC<AdminCaregiverLeaveSectionProp
 
                 {/* Admin Auto-Calculated Rule Checks (Moved here from caregiver form to keep caregiver view clean) */}
                 {lv.status !== 'cancelled' && (
+                  lv.leaveType === 'early_exit' ? (
+                    <div className="rounded-xl px-3 py-1.5 bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] text-[11px] font-medium">
+                      ✓ ลางานด่วน (10 วิ) · ไม่หักโควต้า 30 วัน/ปี — กด &ldquo;อนุญาต &amp; ออกงานอัตโนมัติ&rdquo; เพื่อลงเวลาออกงานทันที
+                    </div>
+                  ) : (
                   <div className="space-y-1.5 text-[11px] tabular-nums">
                     <div
                       className={`rounded-xl px-3 py-1.5 ${
@@ -515,6 +524,7 @@ export const AdminCaregiverLeaveSection: React.FC<AdminCaregiverLeaveSectionProp
                       </span>
                     </div>
                   </div>
+                  )
                 )}
 
                 {/* Admin Action Row: Assign Replacement + Approve / Cancel / Delete */}
@@ -576,7 +586,11 @@ export const AdminCaregiverLeaveSection: React.FC<AdminCaregiverLeaveSectionProp
                         className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-display font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>รับทราบ / อนุมัติ</span>
+                        <span>
+                          {lv.leaveType === 'early_exit'
+                            ? 'อนุญาต & ออกงานอัตโนมัติ'
+                            : 'รับทราบ / อนุมัติ'}
+                        </span>
                       </button>
                     )}
 

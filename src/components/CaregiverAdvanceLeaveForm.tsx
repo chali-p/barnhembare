@@ -1,12 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  CalendarRange,
   Check,
   CheckCircle2,
   Info,
   KeyRound,
-  LogOut,
-  MousePointerClick,
   Pencil,
   Send,
   Trash2,
@@ -26,7 +23,6 @@ import {
   formatThaiShortDate,
   getCaregiverAnnualQuotaSummary,
   getCaregiverWeeklyOffInfo,
-  getDateRangeKeys,
   getLeaveStatusMeta,
   getLeaveTypeLabel,
   isWeeklyOffDate,
@@ -40,6 +36,7 @@ interface CaregiverAdvanceLeaveFormProps {
   caregivers: Caregiver[];
   caregiverLeaves: CaregiverLeaveRequest[];
   clock: EffectiveClock;
+  lockedCaregiverId?: string;
   onSubmitLeave: (leave: CaregiverLeaveRequest) => void;
   onUpdateLeave: (leaveId: string, patch: CaregiverLeaveUpdatePatch) => void;
   onDeleteLeave: (leaveId: string) => void;
@@ -49,30 +46,29 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   caregivers,
   caregiverLeaves,
   clock,
+  lockedCaregiverId,
   onSubmitLeave,
   onUpdateLeave,
   onDeleteLeave,
 }) => {
-  // Step 1: 4-digit PIN authentication
+  // Step 1: 4-digit PIN authentication (skipped automatically when lockedCaregiverId is provided)
   const [verifiedCaregiverId, setVerifiedCaregiverId] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinShakeKey, setPinShakeKey] = useState(0);
 
-  // Step 2: Calendar selection & form fields
-  const [pickMode, setPickMode] = useState<'single' | 'range'>('single');
+  // Step 2: Calendar selection & form fields (single-day tapping only for simplicity)
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
-  const [rangeAnchor, setRangeAnchor] = useState<string | null>(null);
-  const [skippedOffCount, setSkippedOffCount] = useState(0);
   const [leaveType, setLeaveType] = useState<CaregiverAdvanceLeaveType>('quota_30');
   const [reason, setReason] = useState('');
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [editingLeaveId, setEditingLeaveId] = useState<string | null>(null);
   const [confirmDeleteLeaveId, setConfirmDeleteLeaveId] = useState<string | null>(null);
 
+  const effectiveCaregiverId = lockedCaregiverId ?? verifiedCaregiverId;
   const verifiedCaregiver = useMemo(
-    () => caregivers.find((c) => c.id === verifiedCaregiverId) ?? null,
-    [caregivers, verifiedCaregiverId]
+    () => caregivers.find((c) => c.id === effectiveCaregiverId) ?? null,
+    [caregivers, effectiveCaregiverId]
   );
 
   const activeYear = useMemo(() => {
@@ -159,38 +155,18 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
     if (isWeeklyOffDate(verifiedCaregiver.id, dateKey)) return;
     setSubmittedNotice(null);
 
-    if (pickMode === 'single') {
-      setRangeAnchor(null);
-      setSkippedOffCount(0);
-      setSelectedDates((prev) => {
-        if (prev.includes(dateKey)) {
-          return prev.filter((d) => d !== dateKey);
-        }
-        return [...prev, dateKey].sort();
-      });
-      return;
-    }
-
-    // Range selection mode: 1st tap = start, 2nd tap = end (auto-excludes weekly off days!)
-    if (!rangeAnchor) {
-      setRangeAnchor(dateKey);
-      setSelectedDates([dateKey]);
-      setSkippedOffCount(0);
-    } else {
-      const allRange = getDateRangeKeys(rangeAnchor, dateKey, 31);
-      const workingDates = allRange.filter((d) => !isWeeklyOffDate(verifiedCaregiver.id, d));
-      setSkippedOffCount(allRange.length - workingDates.length);
-      setSelectedDates(workingDates);
-      setRangeAnchor(null);
-    }
+    setSelectedDates((prev) => {
+      if (prev.includes(dateKey)) {
+        return prev.filter((d) => d !== dateKey);
+      }
+      return [...prev, dateKey].sort();
+    });
   };
 
   const startEditingLeave = (lv: CaregiverLeaveRequest) => {
     setEditingLeaveId(lv.id);
     setConfirmDeleteLeaveId(null);
     setSelectedDates([...lv.dates]);
-    setRangeAnchor(null);
-    setSkippedOffCount(0);
     const validAdvanceTypes: CaregiverAdvanceLeaveType[] = [
       'quota_30',
       'personal',
@@ -209,8 +185,6 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   const cancelEditingLeave = () => {
     setEditingLeaveId(null);
     setSelectedDates([]);
-    setRangeAnchor(null);
-    setSkippedOffCount(0);
     setLeaveType('quota_30');
     setReason('');
   };
@@ -240,8 +214,6 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
       );
       setEditingLeaveId(null);
       setSelectedDates([]);
-      setRangeAnchor(null);
-      setSkippedOffCount(0);
       setReason('');
       return;
     }
@@ -271,8 +243,6 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
       )}) เรียบร้อยแล้ว! สถานะบนปฏิทิน: สีส้ม (รออนุมัติ)`
     );
     setSelectedDates([]);
-    setRangeAnchor(null);
-    setSkippedOffCount(0);
     setReason('');
   };
 
@@ -315,72 +285,11 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
   // STEP 2: Authenticated Advance Leave Form
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {/* Verified Caregiver Identity + Weekly Off + 30-Day Quota Card */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#FDF2F8] via-[#FFFBEB] to-[#F0FDFA] border-2 border-[#F9A8D4] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white border-2 border-[#FBCFE8] flex items-center justify-center text-2xl shrink-0">
-              {verifiedCaregiver.emoji}
-            </div>
-            <div>
-              <div className="font-display font-bold text-base text-[#4A2511]">
-                {verifiedCaregiver.nickname}{' '}
-                <span className="text-xs font-normal text-[#7C4D33]">
-                  ({verifiedCaregiver.englishName})
-                </span>
-              </div>
-              <div className="text-xs text-[#9D174D] font-semibold">
-                วันหยุดประจำสัปดาห์: {weeklyOffInfo ? weeklyOffInfo.thaiDay : 'ไม่มี'} (ล็อกอัตโนมัติ · ไม่หักโควต้า)
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setVerifiedCaregiverId(null);
-              setSelectedDates([]);
-              setRangeAnchor(null);
-              setSubmittedNotice(null);
-            }}
-            className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#F9A8D4] text-xs font-display font-semibold text-[#7C4D33] inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>เปลี่ยนคน</span>
-          </button>
-        </div>
-
-        {/* 30-Day Quota Stats Row */}
-        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-          <div className="rounded-2xl bg-white/90 border border-[#FBCFE8] p-2.5">
-            <div className="text-[11px] text-[#7C4D33]">คงเหลือปี {activeYear + 543}</div>
-            <div className="font-display font-bold text-lg @tablet:text-xl text-[#0F766E]">
-              {quotaSummary.remaining} / {ANNUAL_LEAVE_QUOTA_DAYS}
-              <span className="text-xs font-medium ml-0.5">วัน</span>
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white/90 border border-[#BBF7D0] p-2.5">
-            <div className="text-[11px] text-[#7C4D33]">อนุมัติ/บันทึกแล้ว</div>
-            <div className="font-display font-bold text-lg @tablet:text-xl text-[#047857]">
-              {quotaSummary.usedApproved}
-              <span className="text-xs font-medium ml-0.5">วัน</span>
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white/90 border border-[#FED7AA] p-2.5">
-            <div className="text-[11px] text-[#7C4D33]">รออนุมัติ</div>
-            <div className="font-display font-bold text-lg @tablet:text-xl text-[#C2410C]">
-              {quotaSummary.usedPending}
-              <span className="text-xs font-medium ml-0.5">วัน</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Policy Rules Banner (Always visible at top of form) */}
+      {/* Policy Announcement Banner (Very Top of Advance Leave) */}
       <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FCD34D] px-4 py-3 text-xs text-[#5C321A] space-y-1 leading-relaxed">
         <div className="font-display font-bold text-[#92400E] flex items-center gap-1.5">
           <Info className="w-4 h-4 text-[#D97706] shrink-0" />
-          <span>การลาทั้ง 4 ประเภท รวมอยู่ในโควต้า 30 วัน/ปี (ไม่ทบไปปีถัดไป)</span>
+          <span>ประกาศแจ้งลาล่วงหน้า · การลาทั้ง 4 ประเภท รวมอยู่ในโควต้า 30 วัน/ปี (ไม่ทบไปปีถัดไป)</span>
         </div>
         <ul className="space-y-0.5 pl-5 list-disc text-[11px] @tablet:text-xs text-[#7C4D33]">
           <li>
@@ -419,75 +328,33 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
         </div>
       )}
 
-      {/* Selection Mode Toggle (ทีละวัน vs ช่วงวัน) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A]">
-          <button
-            type="button"
-            onClick={() => {
-              setPickMode('single');
-              setRangeAnchor(null);
-            }}
-            className={`min-h-[36px] px-3 rounded-xl text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              pickMode === 'single'
-                ? 'bg-[#4A2511] text-white'
-                : 'text-[#7C4D33] hover:text-[#4A2511]'
-            }`}
-          >
-            <MousePointerClick className="w-3.5 h-3.5" />
-            <span>เลือกทีละวัน</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPickMode('range');
-              setRangeAnchor(null);
-            }}
-            className={`min-h-[36px] px-3 rounded-xl text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              pickMode === 'range'
-                ? 'bg-[#4A2511] text-white'
-                : 'text-[#7C4D33] hover:text-[#4A2511]'
-            }`}
-          >
-            <CalendarRange className="w-3.5 h-3.5" />
-            <span>เลือกช่วงวัน (เริ่ม → จบ)</span>
-          </button>
-        </div>
-
-        {sortedSelectedDates.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedDates([]);
-              setRangeAnchor(null);
-              setSkippedOffCount(0);
-            }}
-            className="text-xs font-semibold text-[#BE123C] hover:underline cursor-pointer"
-          >
-            ล้างวันที่เลือก ({sortedSelectedDates.length} วัน)
-          </button>
-        )}
-      </div>
-
-      {pickMode === 'range' && (
-        <p className="text-xs text-[#9D174D] bg-[#FDF2F8] border border-[#FBCFE8] rounded-xl px-3 py-2">
-          {rangeAnchor
-            ? `เลือกวันเริ่มต้นแล้ว (${formatThaiShortDate(rangeAnchor)}) · แตะวันสุดท้ายที่ต้องการลา (ระบบจะข้ามวันหยุดประจำสัปดาห์ให้อัตโนมัติ)`
-            : 'แตะวันเริ่มต้นที่ต้องการลา แล้วแตะวันสุดท้าย ระบบจะเลือกช่วงวันและข้ามวันหยุดประจำสัปดาห์ไม่หักโควต้าให้อัตโนมัติ'}
-        </p>
-      )}
-
-      {/* Cute Bear Calendar for Leave Date Picking */}
+      {/* Cute Bear Calendar with Integrated Quota Summary (Single-Day Tap Only) */}
       <BearCaregiverCalendar
         todayDateKey={clock.dateKey}
         mode="leave_picker"
         selectedLeaveDates={sortedSelectedDates}
-        rangeAnchorDate={rangeAnchor}
         leaveCaregiverId={verifiedCaregiver.id}
         onTapLeaveDate={handleTapLeaveDate}
         caregiverLeaves={caregiverLeaves}
         headerTitle={`ปฏิทินเลือกวันลา · ${verifiedCaregiver.nickname}`}
-        headerSubtitle={`ล็อก${weeklyOffInfo ? weeklyOffInfo.thaiDay : 'วันหยุด'} (ไม่หักโควต้า 30 วัน)`}
+        headerSubtitle={`ล็อก${weeklyOffInfo ? weeklyOffInfo.thaiDay : 'วันหยุด'} (ไม่หักโควต้า) · แตะเลือกทีละวัน`}
+        quotaSummary={{
+          year: activeYear,
+          remaining: quotaSummary.remaining,
+          quota: ANNUAL_LEAVE_QUOTA_DAYS,
+          usedApproved: quotaSummary.usedApproved,
+          usedPending: quotaSummary.usedPending,
+        }}
+        onClearSelectedDates={() => setSelectedDates([])}
+        onSwitchCaregiver={
+          !lockedCaregiverId
+            ? () => {
+                setVerifiedCaregiverId(null);
+                setSelectedDates([]);
+                setSubmittedNotice(null);
+              }
+            : undefined
+        }
       />
 
       {/* Selected Dates Pills + Auto Rule Checks */}
@@ -497,11 +364,6 @@ export const CaregiverAdvanceLeaveForm: React.FC<CaregiverAdvanceLeaveFormProps>
             <span className="font-display font-bold text-xs @tablet:text-sm text-[#4A2511]">
               วันที่เลือกลา ({sortedSelectedDates.length} วัน · หักโควต้า {quotaDaysRequested} วัน)
             </span>
-            {skippedOffCount > 0 && (
-              <span className="text-[11px] font-semibold text-[#0F766E]">
-                ข้ามวันหยุดประจำสัปดาห์ให้แล้ว {skippedOffCount} วัน (ไม่หักโควต้า)
-              </span>
-            )}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
