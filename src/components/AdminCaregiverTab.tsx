@@ -19,6 +19,8 @@ import {
 import {
   AppSettings,
   Caregiver,
+  CaregiverLeaveRequest,
+  CaregiverLeaveUpdatePatch,
   CaregiverShiftLog,
 } from '../types/routine';
 import {
@@ -32,10 +34,12 @@ import {
 } from '../utils/caregiverSchedule';
 import { EffectiveClock } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
+import { AdminCaregiverLeaveSection } from './AdminCaregiverLeaveSection';
 
 interface AdminCaregiverTabProps {
   caregivers: Caregiver[];
   caregiverLogs: CaregiverShiftLog[];
+  caregiverLeaves: CaregiverLeaveRequest[];
   clock: EffectiveClock;
   settings: AppSettings;
   isGoogleConnected: boolean;
@@ -44,6 +48,10 @@ interface AdminCaregiverTabProps {
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
   onForceClockOut: (logId: string) => void;
   onDeleteCaregiverLog: (logId: string) => void;
+  onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
+  onAddCaregiverLeave: (leave: CaregiverLeaveRequest) => void;
+  onUpdateCaregiverLeave: (leaveId: string, patch: CaregiverLeaveUpdatePatch) => void;
+  onDeleteCaregiverLeave: (leaveId: string) => void;
   onGoogleSignIn: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
@@ -52,6 +60,7 @@ interface AdminCaregiverTabProps {
 export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   caregivers,
   caregiverLogs,
+  caregiverLeaves,
   clock,
   settings,
   isGoogleConnected,
@@ -60,6 +69,10 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   onUpdateCaregiver,
   onForceClockOut,
   onDeleteCaregiverLog,
+  onClearCaregiverLogs,
+  onAddCaregiverLeave,
+  onUpdateCaregiverLeave,
+  onDeleteCaregiverLeave,
   onGoogleSignIn,
   onRequestCreateSheet,
   onRequestSyncCaregivers,
@@ -67,6 +80,9 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [pinDraft, setPinDraft] = useState('');
   const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
+  const [confirmCancelOnDutyId, setConfirmCancelOnDutyId] = useState<string | null>(null);
+  const [confirmBulkClearMode, setConfirmBulkClearMode] = useState<'on_duty' | 'today' | 'all' | null>(null);
+  const [logCaregiverFilter, setLogCaregiverFilter] = useState<string>('all');
   const [previewPhoto, setPreviewPhoto] = useState<{
     src: string;
     title: string;
@@ -91,6 +107,19 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   const unsyncedCount = useMemo(
     () => caregiverLogs.filter((l) => !l.sheetSynced).length,
     [caregiverLogs]
+  );
+
+  const todayLogsCount = useMemo(
+    () => caregiverLogs.filter((l) => l.dateKey === clock.dateKey).length,
+    [caregiverLogs, clock.dateKey]
+  );
+
+  const filteredCaregiverLogs = useMemo(
+    () =>
+      logCaregiverFilter === 'all'
+        ? caregiverLogs
+        : caregiverLogs.filter((l) => l.caregiverId === logCaregiverFilter),
+    [caregiverLogs, logCaregiverFilter]
   );
 
   const handleSavePin = (caregiverId: string) => {
@@ -158,7 +187,38 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#CCFBF1]">
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#CCFBF1]">
+                    {confirmCancelOnDutyId === log.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteCaregiverLog(log.id);
+                            setConfirmCancelOnDutyId(null);
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white font-display font-semibold text-xs cursor-pointer transition-colors"
+                        >
+                          ยืนยันลบเข้างานนี้
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelOnDutyId(null)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] font-display font-semibold text-xs cursor-pointer"
+                        >
+                          ไม่ลบ
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelOnDutyId(log.id)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FECDD3] text-[#BE123C] font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ยกเลิกเข้างาน (กดพลาด)</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => onForceClockOut(log.id)}
@@ -173,6 +233,19 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
             })}
           </div>
         )}
+      </section>
+
+      {/* Caregiver Leave Approval Queue, Urgent 10s Form, Direct Blue Record & Monthly/30-Day Quota Stats */}
+      <section className="bg-white border-2 border-[#BFDBFE] rounded-3xl p-4 @tablet:p-6">
+        <AdminCaregiverLeaveSection
+          caregivers={caregivers}
+          caregiverLeaves={caregiverLeaves}
+          clock={clock}
+          settings={settings}
+          onAddLeave={onAddCaregiverLeave}
+          onUpdateLeave={onUpdateCaregiverLeave}
+          onDeleteLeave={onDeleteCaregiverLeave}
+        />
       </section>
 
       {/* Caregiver Shift Rules, LINE Notification & Visible PINs */}
@@ -443,9 +516,88 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
           </div>
         </div>
 
-        {caregiverLogs.length === 0 ? (
+        {/* Filter + Quick Clear Bar for Admin */}
+        <div className="rounded-2xl bg-[#FFF1F2]/60 border border-[#FECDD3] p-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={logCaregiverFilter}
+              onChange={(e) => setLogCaregiverFilter(e.target.value)}
+              aria-label="กรองประวัติตามพี่เลี้ยง"
+              className="h-9 px-3 rounded-xl border border-[#F9A8D4] bg-white text-xs font-semibold text-[#4A2511]"
+            >
+              <option value="all">ดูพี่เลี้ยงทุกคน ({caregiverLogs.length})</option>
+              {caregivers.map((cg) => (
+                <option key={cg.id} value={cg.id}>
+                  {cg.emoji} {cg.nickname}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-[#9F1239]">
+              เคลียร์ข้อมูลกรณีพี่เลี้ยงกดเข้างานพลาด (ซิงก์ลบทุกเครื่องทันที)
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {confirmBulkClearMode ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearCaregiverLogs(confirmBulkClearMode);
+                    setConfirmBulkClearMode(null);
+                  }}
+                  className="min-h-[34px] px-3 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
+                >
+                  ยืนยัน
+                  {confirmBulkClearMode === 'on_duty'
+                    ? `ล้างที่กำลังเข้างาน (${summary.onDutyList.length})`
+                    : confirmBulkClearMode === 'today'
+                    ? `ล้างข้อมูลวันนี้ (${todayLogsCount})`
+                    : `ล้างทั้งหมด (${caregiverLogs.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkClearMode(null)}
+                  className="min-h-[34px] px-2.5 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={summary.onDutyList.length === 0}
+                  onClick={() => setConfirmBulkClearMode('on_duty')}
+                  className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FDA4AF] text-[#BE123C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>ล้างที่กำลังเข้างาน ({summary.onDutyList.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={todayLogsCount === 0}
+                  onClick={() => setConfirmBulkClearMode('today')}
+                  className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FEF3C7] disabled:opacity-40 border border-[#FCD34D] text-[#92400E] text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                >
+                  ล้างวันนี้ ({todayLogsCount})
+                </button>
+                <button
+                  type="button"
+                  disabled={caregiverLogs.length === 0}
+                  onClick={() => setConfirmBulkClearMode('all')}
+                  className="min-h-[34px] px-3 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FB7185] text-[#9F1239] text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                >
+                  ล้างทั้งหมด ({caregiverLogs.length})
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {filteredCaregiverLogs.length === 0 ? (
           <p className="text-sm text-[#7C4D33] bg-[#FDF2F8]/50 border border-[#FCE7F3] rounded-2xl p-4">
-            ยังไม่มีประวัติการลงเวลาเข้า–ออกงานพี่เลี้ยงในระบบ
+            ยังไม่มีประวัติการลงเวลาเข้า–ออกงานพี่เลี้ยงในรายการที่เลือก
           </p>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-[#FCE7F3]">
@@ -462,7 +614,7 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#FCE7F3] tabular-nums">
-                {caregiverLogs.slice(0, 60).map((log) => (
+                {filteredCaregiverLogs.slice(0, 60).map((log) => (
                   <tr key={log.id} className="bg-white hover:bg-[#FFFBEB]/40">
                     <td className="py-2.5 px-3 font-mono text-[#7C4D33] whitespace-nowrap">
                       {log.dateKey}

@@ -379,6 +379,131 @@
         "updatedAt"
       ]
     },
+    "CaregiverLeaveRequest": {
+      "title": "CaregiverLeaveRequest",
+      "description": "Real-time caregiver advance leave (30-day annual quota) and 10-second urgent leave request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "formKind": {
+          "type": "string",
+          "enum": ["advance", "urgent"],
+          "maxLength": 16
+        },
+        "caregiverId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64
+        },
+        "caregiverNickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "leaveType": {
+          "type": "string",
+          "enum": ["quota_30", "personal", "sick_cert", "sick_no_cert", "sudden", "sick", "swap_shift"],
+          "maxLength": 24
+        },
+        "dates": {
+          "type": "array"
+        },
+        "startDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "endDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "quotaDays": {
+          "type": "number"
+        },
+        "year": {
+          "type": "number"
+        },
+        "noticeDays": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "admin_recorded", "cancelled"],
+          "maxLength": 20
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "urgentPeriod": {
+          "type": "string",
+          "enum": ["full_day", "half_morning", "from_time"],
+          "maxLength": 20
+        },
+        "urgentFromTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "replacementCaregiverId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "replacementCaregiverName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "affectedShiftCode": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "OFF"],
+          "maxLength": 6
+        },
+        "affectsNightWatch": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "formKind",
+        "caregiverId",
+        "caregiverNickname",
+        "leaveType",
+        "dates",
+        "startDate",
+        "endDate",
+        "quotaDays",
+        "year",
+        "noticeDays",
+        "status",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "ActionPermission": {
       "title": "ActionPermission",
       "description": "Per-action eligibility and verification mode configuration.",
@@ -404,6 +529,28 @@
           "type": "string",
           "enum": ["no_pin", "pin", "both", "camera"],
           "maxLength": 16
+        },
+        "customLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "customDescription": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "customStartTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "customEndTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "customTimeWindowLabel": {
+          "type": "string",
+          "maxLength": 80
         },
         "updatedAt": {
           "type": "string",
@@ -478,6 +625,134 @@
         "updatedAt"
       ]
     },
+    "KidExtraRecord": {
+      "title": "KidExtraRecord",
+      "description": "Child extra reports and updates: illness, lost items, purchase requests, receipts, clothing/shoe sizes, and health weight/height metrics (excludes base64 blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["illness", "lost_item", "purchase_request", "receipt", "clothing_size", "health_metrics"],
+          "maxLength": 24
+        },
+        "memberId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64
+        },
+        "memberNickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "memberTeam": {
+          "type": "string",
+          "enum": ["elder", "senior", "junior", "house"],
+          "maxLength": 12
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "timeString": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "maxLength": 12
+        },
+        "temperatureC": {
+          "type": "number"
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "amountBaht": {
+          "type": "number"
+        },
+        "shirtSize": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "pantsSize": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "shoeSize": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "healthNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved"],
+          "maxLength": 16
+        },
+        "handledBy": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "handledNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sheetSynced": {
+          "type": "boolean"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "memberId",
+        "memberNickname",
+        "memberTeam",
+        "dateKey",
+        "timeString",
+        "title",
+        "status",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized admin role document keyed by Firebase Auth UID.",
@@ -513,6 +788,10 @@
       "schema": { "$ref": "#/entities/CaregiverShiftLog" },
       "description": "Real-time caregiver clock-in and clock-out shift logs."
     },
+    "/households/{householdId}/caregiverLeaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/CaregiverLeaveRequest" },
+      "description": "Real-time caregiver advance leave and urgent leave requests."
+    },
     "/households/{householdId}/permissions/{actionId}": {
       "schema": { "$ref": "#/entities/ActionPermission" },
       "description": "Action eligibility and verification mode settings."
@@ -520,6 +799,10 @@
     "/households/{householdId}/customActions/{actionId}": {
       "schema": { "$ref": "#/entities/CustomAction" },
       "description": "Admin-defined custom check-in buttons."
+    },
+    "/households/{householdId}/kidExtraRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/KidExtraRecord" },
+      "description": "Real-time child extra reports (illness, lost items, purchases/receipts, sizes, health weight/height)."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

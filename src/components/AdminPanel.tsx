@@ -35,12 +35,16 @@ import {
   BirthdayCakeDesign,
   BuiltInActionId,
   Caregiver,
+  CaregiverLeaveRequest,
+  CaregiverLeaveUpdatePatch,
   CaregiverShiftLog,
   CheckInLog,
   CustomAction,
+  CustomActionScheduleType,
   FaqItem,
   Gender,
   HolidaySubMode,
+  KidExtraRecord,
   Member,
   PhoneStatus,
   TeamId,
@@ -64,14 +68,17 @@ import {
   parseExcelFile,
 } from '../utils/excelSync';
 import {
+  BUILTIN_DEFAULT_TIME_WINDOWS,
   customActionToDefinition,
   EffectiveClock,
   pad2,
+  resolveActionDefinition,
   THAI_DAY_SHORT,
 } from '../utils/scheduleEngine';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { AdminCaregiverTab } from './AdminCaregiverTab';
 import { AdminLineCameraTab } from './AdminLineCameraTab';
+import type { AdminAccountRole } from './AdminPinModal';
 import { BirthdayCakeSvg } from './BirthdayCakeSvg';
 import { MemberAvatar } from './MemberAvatar';
 
@@ -85,6 +92,8 @@ interface AdminPanelProps {
   faqItems: FaqItem[];
   caregivers: Caregiver[];
   caregiverLogs: CaregiverShiftLog[];
+  caregiverLeaves: CaregiverLeaveRequest[];
+  kidExtraRecords?: KidExtraRecord[];
   settings: AppSettings;
   clock: EffectiveClock;
   onClose: () => void;
@@ -94,6 +103,7 @@ interface AdminPanelProps {
     action: Omit<CustomAction, 'id'>,
     permission: Omit<ActionPermission, 'actionId'>
   ) => void;
+  onUpdateCustomAction: (updated: CustomAction) => void;
   onDeleteCustomAction: (actionId: ActionId) => void;
   onAddMember: (member: Omit<Member, 'id' | 'phoneStatus' | 'noFreeDayPenalty'>) => void;
   onUpdateMember: (memberId: string, patch: Partial<Member>) => void;
@@ -110,6 +120,10 @@ interface AdminPanelProps {
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
   onForceClockOutCaregiver: (logId: string) => void;
   onDeleteCaregiverLog: (logId: string) => void;
+  onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
+  onAddCaregiverLeave: (leave: CaregiverLeaveRequest) => void;
+  onUpdateCaregiverLeave: (leaveId: string, patch: CaregiverLeaveUpdatePatch) => void;
+  onDeleteCaregiverLeave: (leaveId: string) => void;
   internetTimeSynced?: boolean;
   googleUserEmail: string | null;
   isGoogleConnected: boolean;
@@ -127,8 +141,11 @@ interface AdminPanelProps {
   onGoogleSignOut: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncKids: (onlyUnsynced: boolean) => void;
+  onRequestSyncKidExtras?: (onlyUnsynced: boolean) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
+  onRequestSyncCaregiverLeaves?: () => void;
   onRequestSyncBoth: () => void;
+  adminRole?: AdminAccountRole;
   deviceSwitcherSlot?: React.ReactNode;
 }
 
@@ -171,12 +188,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   faqItems,
   caregivers,
   caregiverLogs,
+  caregiverLeaves,
+  kidExtraRecords = [],
   settings,
   clock,
   onClose,
   onUpdateSettings,
   onUpdatePermission,
   onAddCustomAction,
+  onUpdateCustomAction,
   onDeleteCustomAction,
   onAddMember,
   onUpdateMember,
@@ -193,6 +213,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateCaregiver,
   onForceClockOutCaregiver,
   onDeleteCaregiverLog,
+  onClearCaregiverLogs,
+  onAddCaregiverLeave,
+  onUpdateCaregiverLeave,
+  onDeleteCaregiverLeave,
   internetTimeSynced = false,
   googleUserEmail,
   isGoogleConnected,
@@ -206,13 +230,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onGoogleSignOut,
   onRequestCreateSheet,
   onRequestSyncKids,
+  onRequestSyncKidExtras,
   onRequestSyncCaregivers,
+  onRequestSyncCaregiverLeaves,
   onRequestSyncBoth,
+  adminRole = 'admin',
   deviceSwitcherSlot,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('schedule');
   const [addCustomActionOpen, setAddCustomActionOpen] = useState(false);
   const [confirmDeleteActionId, setConfirmDeleteActionId] = useState<string | null>(null);
+  const [editingActionId, setEditingActionId] = useState<string | null>(null);
+  const [editActionLabel, setEditActionLabel] = useState('');
+  const [editActionDescription, setEditActionDescription] = useState('');
+  const [editActionStartTime, setEditActionStartTime] = useState('08:00');
+  const [editActionEndTime, setEditActionEndTime] = useState('20:00');
+  const [editActionTimeWindowLabel, setEditActionTimeWindowLabel] = useState('');
+  const [editActionScheduleType, setEditActionScheduleType] =
+    useState<CustomActionScheduleType>('everyday');
+  const [editActionError, setEditActionError] = useState('');
   const [previewPhotoLog, setPreviewPhotoLog] = useState<CheckInLog | null>(null);
   const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null);
 
@@ -319,6 +355,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           faqItems,
           caregivers,
           caregiverLogs,
+          caregiverLeaves,
+          kidExtraRecords,
           settings,
         },
         clock.dateKey
@@ -364,6 +402,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       faqItems,
       caregivers,
       caregiverLogs,
+      caregiverLeaves,
+      kidExtraRecords,
       settings,
     };
     const nextState = applyParsedExcelImport(currentState, pendingExcelImport, excelImportMode);
@@ -389,6 +429,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           faqItems,
           caregivers,
           caregiverLogs,
+          caregiverLeaves,
+          kidExtraRecords,
           settings,
         },
         clock.dateKey
@@ -420,6 +462,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         faqItems,
         caregivers,
         caregiverLogs,
+        caregiverLeaves,
+        kidExtraRecords,
         settings,
       };
       const parsed = await parseActionButtonsExcelFile(file, currentState);
@@ -445,6 +489,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       faqItems,
       caregivers,
       caregiverLogs,
+      caregiverLeaves,
+      kidExtraRecords,
       settings,
     };
     const nextState = applyParsedActionButtonsBatch(
@@ -669,10 +715,117 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const allActionDefinitions: ActionDefinition[] = useMemo(() => {
     const builtIns = (Object.keys(ACTION_CATALOG) as BuiltInActionId[])
       .filter((id) => id !== 'deposit_charge')
-      .map((id) => ACTION_CATALOG[id]);
+      .map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id]));
     const customs = customActions.map(customActionToDefinition);
     return [...customs, ...builtIns];
-  }, [customActions]);
+  }, [customActions, permissions]);
+
+  const startEditAction = (def: ActionDefinition) => {
+    setEditActionError('');
+    setConfirmDeleteActionId(null);
+    if (def.isCustom) {
+      const ca = customActions.find((item) => item.id === def.id);
+      if (!ca) return;
+      setEditingActionId(ca.id);
+      setEditActionLabel(ca.label);
+      setEditActionDescription(ca.description);
+      setEditActionStartTime(ca.startTime);
+      setEditActionEndTime(ca.endTime);
+      setEditActionScheduleType(ca.scheduleType);
+      setEditActionTimeWindowLabel('');
+    } else {
+      const builtInId = def.id as BuiltInActionId;
+      const perm = permissions[builtInId];
+      const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId] ?? {
+        startTime: '08:00',
+        endTime: '20:00',
+      };
+      setEditingActionId(builtInId);
+      setEditActionLabel(perm?.customLabel || ACTION_CATALOG[builtInId].label);
+      setEditActionDescription(perm?.customDescription || ACTION_CATALOG[builtInId].description);
+      setEditActionStartTime(perm?.customStartTime || defaultTimes.startTime);
+      setEditActionEndTime(perm?.customEndTime || defaultTimes.endTime);
+      setEditActionTimeWindowLabel(
+        perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
+      );
+      setEditActionScheduleType('everyday');
+    }
+  };
+
+  const cancelEditAction = () => {
+    setEditingActionId(null);
+    setEditActionError('');
+  };
+
+  const saveEditAction = (def: ActionDefinition) => {
+    const trimmedLabel = editActionLabel.trim();
+    const trimmedDesc = editActionDescription.trim();
+    const start = editActionStartTime.trim();
+    const end = editActionEndTime.trim();
+
+    if (!trimmedLabel) {
+      setEditActionError('กรุณากรอกชื่อปุ่มคำสั่ง');
+      return;
+    }
+    if (!/^[0-2][0-9]:[0-5][0-9]$/.test(start) || !/^[0-2][0-9]:[0-5][0-9]$/.test(end)) {
+      setEditActionError('กรุณาระบุเวลาเริ่มและเวลาสิ้นสุดให้ถูกต้อง (เช่น 08:00)');
+      return;
+    }
+
+    if (def.isCustom) {
+      const orig = customActions.find((item) => item.id === def.id);
+      if (!orig) return;
+      onUpdateCustomAction({
+        ...orig,
+        label: trimmedLabel.slice(0, 80),
+        description: trimmedDesc.slice(0, 160),
+        startTime: start,
+        endTime: end,
+        scheduleType: editActionScheduleType,
+      });
+    } else {
+      const builtInId = def.id as BuiltInActionId;
+      const currentPerm = getPermissionOrDefault(builtInId);
+      const base = ACTION_CATALOG[builtInId];
+      const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId];
+      const trimmedTimeLabel = editActionTimeWindowLabel.trim();
+
+      const timesChanged =
+        start !== defaultTimes.startTime || end !== defaultTimes.endTime;
+      const autoTimeLabel =
+        trimmedTimeLabel && trimmedTimeLabel !== base.timeWindowLabel
+          ? trimmedTimeLabel.slice(0, 80)
+          : timesChanged
+          ? `${start}–${end} น.`
+          : undefined;
+
+      onUpdatePermission(builtInId, {
+        ...currentPerm,
+        customLabel: trimmedLabel !== base.label ? trimmedLabel.slice(0, 100) : undefined,
+        customDescription:
+          trimmedDesc && trimmedDesc !== base.description ? trimmedDesc.slice(0, 200) : undefined,
+        customStartTime: timesChanged ? start : undefined,
+        customEndTime: timesChanged ? end : undefined,
+        customTimeWindowLabel: autoTimeLabel,
+      });
+    }
+
+    setEditingActionId(null);
+    setEditActionError('');
+  };
+
+  const resetBuiltInAction = (actionId: BuiltInActionId) => {
+    const currentPerm = getPermissionOrDefault(actionId);
+    onUpdatePermission(actionId, {
+      actionId: currentPerm.actionId,
+      allowedTeams: currentPerm.allowedTeams,
+      mode: currentPerm.mode,
+      allowedMemberIds: currentPerm.allowedMemberIds,
+      verificationMode: currentPerm.verificationMode,
+    });
+    setEditingActionId(null);
+    setEditActionError('');
+  };
 
   return (
     <div className="min-h-full pastel-canvas pb-14">
@@ -680,8 +833,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b-2 border-[#FCE7F3]">
         <div className="max-w-6xl mx-auto px-3.5 @tablet:px-6 min-h-16 py-2.5 flex flex-wrap items-center justify-between gap-2.5 @tablet:gap-4">
           <div className="min-w-0 flex-1">
-            <h1 className="font-display font-bold text-sm @tablet:text-lg text-[#4A2511] truncate">
-              ระบบจัดการผู้ดูแล (Admin พี่เลี้ยง)
+            <h1 className="font-display font-bold text-sm @tablet:text-lg text-[#4A2511] flex items-center gap-2 min-w-0">
+              <span className="truncate">
+                {adminRole === 'creator'
+                  ? 'ระบบจัดการผู้สร้าง (Creator · สิทธิ์เต็ม Admin)'
+                  : 'ระบบจัดการผู้ดูแล (Admin พี่เลี้ยง)'}
+              </span>
+              {adminRole === 'creator' && (
+                <span className="px-2 py-0.5 rounded-lg bg-[#FEF3C7] border border-[#FCD34D] text-[#B45309] text-[10px] @tablet:text-xs font-bold shrink-0">
+                  ผู้สร้าง
+                </span>
+              )}
             </h1>
             <p className="text-[11px] @tablet:text-xs text-[#7C4D33] tabular-nums truncate">
               เวลาในระบบ: {clock.dayName} {clock.thaiDateDisplay} · {clock.timeWithSeconds} น.
@@ -1005,7 +1167,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <span className="text-[#DB2777]">{clock.calendarInfo.badgeText}</span>
                       </div>
                       <p className="text-[#7C4D33] mt-1">
-                        เมื่อตรงวันหยุดนักขัตฤกษ์หรือวันหยุดยาว ระบบจะใช้เงื่อนไขพี่เลี้ยงด้านล่าง และคืนสุดท้ายก่อนเปิดเรียนจะเปลี่ยนเป็นคืน 21:00 น. อัตโนมัติ
+                        เมื่อตรงวันหยุดนักขัตฤกษ์หรือวันหยุดยาว ระบบจะใช้เงื่อนไขพี่เลี้ยงด้านล่าง และคืนก่อนเปิดเรียนจะเปิดปุ่มเตรียมชุด 18:15–20:20 น. พร้อมลงทะเบียนขอขยายเวลา 20:30–20:45 น. (คืนมือถือไม่เกิน 22:45 น.) อัตโนมัติ
                       </p>
                     </div>
 
@@ -1025,7 +1187,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           วันหยุด: มีพี่เลี้ยงอยู่
                         </div>
                         <div className="text-[11px] text-[#7C4D33] mt-0.5">
-                          ขยายเวลาได้ถึง 22:45 น.
+                          ขอขยายเวลา 20:30–20:45 น. · คืนไม่เกิน 22:45 น.
                         </div>
                       </button>
                       <button
@@ -1043,7 +1205,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           วันหยุด: ไม่มีพี่เลี้ยง
                         </div>
                         <div className="text-[11px] text-[#7C4D33] mt-0.5">
-                          คืนมือถือ 21:00 น. ทุกคน
+                          ขอขยายเวลา 20:30–20:45 น. · คืนไม่เกิน 22:45 น.
                         </div>
                       </button>
                     </div>
@@ -1125,17 +1287,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         {
                           id: 'with_caretaker',
                           title: 'มีพี่เลี้ยงอยู่',
-                          desc: 'ขยายเวลาได้ถึง 22:45 น. (ต้องกดขอก่อน 20:45 น.)',
+                          desc: 'ลงทะเบียนขอขยายเวลาทำการบ้าน 20:30–20:45 น. · คืนมือถือไม่เกิน 22:45 น.',
                         },
                         {
                           id: 'no_caretaker',
                           title: 'ไม่มีพี่เลี้ยง',
-                          desc: 'คืนมือถือเวลา 21:00 น. ทุกคน (งดขอขยายเวลา)',
+                          desc: 'ลงทะเบียนขอขยายเวลาทำการบ้าน 20:30–20:45 น. · คืนมือถือไม่เกิน 22:45 น.',
                         },
                         {
                           id: 'last_night',
                           title: 'คืนสุดท้ายก่อนเปิดเรียน',
-                          desc: 'รีดผ้าตรวจชุด 18:15–20:20 น. และคืน 21:00 น. ทุกคน งดขอขยายเวลา',
+                          desc: 'รีดผ้าตรวจชุด 18:15–20:20 น. · ขอขยายเวลา 20:30–20:45 น. · คืนไม่เกิน 22:45 น.',
                         },
                       ] as { id: HolidaySubMode; title: string; desc: string }[]
                     ).map((opt) => {
@@ -1457,18 +1619,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <h3 className="font-display font-bold text-base text-[#4A2511]">
                           {def.label}
                         </h3>
-                        <p className="text-xs text-[#7C4D33] mt-0.5">
+                        <p className="text-xs font-medium text-[#DB2777] mt-0.5 tabular-nums">
                           {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
                           {def.timeWindowLabel}
                         </p>
+                        {def.description && (
+                          <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
+                            {def.description}
+                          </p>
+                        )}
                       </div>
 
-                      {/* Mode Toggle + Optional Delete for Custom Action */}
+                      {/* Edit Button + Mode Toggle + Optional Delete for Custom Action */}
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            editingActionId === actionId
+                              ? cancelEditAction()
+                              : startEditAction(def)
+                          }
+                          aria-label={`แก้ไขรายละเอียดและเวลาของ ${def.shortLabel}`}
+                          title="แก้ไขข้อความและเวลา"
+                          className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                            editingActionId === actionId
+                              ? 'bg-[#DB2777] border-[#DB2777] text-white'
+                              : 'bg-[#FFFBEB] hover:bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]'
+                          }`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                          <span>แก้ไข</span>
+                        </button>
+
                         <div className="flex items-center gap-1 p-1 rounded-xl bg-[#FDF2F8] border border-[#FCE7F3]">
                           <button
                             type="button"
@@ -1527,6 +1713,164 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           ))}
                       </div>
                     </div>
+
+                    {/* Inline Edit Panel for Title, Description & Active Time Window */}
+                    {editingActionId === actionId && (
+                      <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display font-bold text-xs text-[#92400E] inline-flex items-center gap-1.5">
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>แก้ไขรายละเอียดข้อความและช่วงเวลา</span>
+                          </span>
+                          {!def.isCustom &&
+                            (perm.customLabel ||
+                              perm.customDescription ||
+                              perm.customStartTime ||
+                              perm.customEndTime ||
+                              perm.customTimeWindowLabel) && (
+                              <button
+                                type="button"
+                                onClick={() => resetBuiltInAction(actionId as BuiltInActionId)}
+                                className="text-[11px] font-semibold text-[#9D174D] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>คืนค่าเริ่มต้น</span>
+                              </button>
+                            )}
+                        </div>
+
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                              ชื่อปุ่มคำสั่ง
+                            </label>
+                            <input
+                              type="text"
+                              value={editActionLabel}
+                              onChange={(e) => setEditActionLabel(e.target.value)}
+                              maxLength={def.isCustom ? 80 : 100}
+                              placeholder="ระบุชื่อปุ่มคำสั่ง"
+                              className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs @tablet:text-sm text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                              รายละเอียด / ข้อความอธิบาย
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={editActionDescription}
+                              onChange={(e) => setEditActionDescription(e.target.value)}
+                              maxLength={def.isCustom ? 160 : 200}
+                              placeholder="ระบุรายละเอียดข้อความที่จะแสดงบนปุ่ม"
+                              className="w-full px-3 py-2 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6] resize-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                                เวลาเริ่มเปิดปุ่ม
+                              </label>
+                              <input
+                                type="time"
+                                value={editActionStartTime}
+                                onChange={(e) => {
+                                  const nextStart = e.target.value;
+                                  setEditActionStartTime(nextStart);
+                                  if (!def.isCustom && nextStart && editActionEndTime) {
+                                    setEditActionTimeWindowLabel(
+                                      `${nextStart}–${editActionEndTime} น.`
+                                    );
+                                  }
+                                }}
+                                className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                                เวลาปิดปุ่ม
+                              </label>
+                              <input
+                                type="time"
+                                value={editActionEndTime}
+                                onChange={(e) => {
+                                  const nextEnd = e.target.value;
+                                  setEditActionEndTime(nextEnd);
+                                  if (!def.isCustom && editActionStartTime && nextEnd) {
+                                    setEditActionTimeWindowLabel(
+                                      `${editActionStartTime}–${nextEnd} น.`
+                                    );
+                                  }
+                                }}
+                                className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                              />
+                            </div>
+                          </div>
+
+                          {def.isCustom ? (
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                                วันแสดงผลปุ่ม
+                              </label>
+                              <select
+                                value={editActionScheduleType}
+                                onChange={(e) =>
+                                  setEditActionScheduleType(
+                                    e.target.value as CustomActionScheduleType
+                                  )
+                                }
+                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                              >
+                                <option value="everyday">ทุกวันตามเวลาที่กำหนด</option>
+                                <option value="school_weekdays">เฉพาะวันเรียนปกติ</option>
+                                <option value="weekends_holidays">เฉพาะวันหยุด / เสาร์-อาทิตย์</option>
+                                <option value="always">แสดงตลอด 24 ชม.</option>
+                              </select>
+                            </div>
+                          ) : (
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                                ข้อความแสดงช่วงเวลา (ปรับแต่งข้อความได้)
+                              </label>
+                              <input
+                                type="text"
+                                value={editActionTimeWindowLabel}
+                                onChange={(e) => setEditActionTimeWindowLabel(e.target.value)}
+                                maxLength={80}
+                                placeholder="เช่น ไม่เกิน 18:30–21:00 น."
+                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                              />
+                            </div>
+                          )}
+
+                          {editActionError && (
+                            <p className="text-xs font-semibold text-[#BE123C]">
+                              {editActionError}
+                            </p>
+                          )}
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={cancelEditAction}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#FCE7F3] text-xs font-semibold text-[#7C4D33] cursor-pointer"
+                            >
+                              ยกเลิก
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveEditAction(def)}
+                              className="min-h-[38px] px-4 rounded-xl bg-[#F472B6] hover:bg-[#EC4899] text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>บันทึกการแก้ไข</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Verification Method Toggle: Admin authorizes Camera per Action Button */}
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A]">
@@ -2701,9 +3045,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             hasZeroLoginWebhook={hasZeroLoginWebhook}
             sharedSheetViewUrl={sharedSheetViewUrl}
             unsyncedKidCount={logs.filter((l) => !l.sheetSynced).length}
+            unsyncedKidExtrasCount={kidExtraRecords.filter((r) => !r.sheetSynced).length}
             unsyncedCaregiverCount={caregiverLogs.filter((l) => !l.sheetSynced).length}
             totalKidCount={logs.length}
+            totalKidExtrasCount={kidExtraRecords.length}
             totalCaregiverCount={caregiverLogs.length}
+            totalCaregiverLeavesCount={caregiverLeaves.length}
             sheetStatusMessage={sheetStatusMessage}
             onUpdateSettings={onUpdateSettings}
             onSaveSharedWebhook={onSaveSharedWebhook}
@@ -2712,7 +3059,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onGoogleSignOut={onGoogleSignOut}
             onRequestCreateSheet={onRequestCreateSheet}
             onRequestSyncKids={onRequestSyncKids}
+            onRequestSyncKidExtras={onRequestSyncKidExtras}
             onRequestSyncCaregivers={onRequestSyncCaregivers}
+            onRequestSyncCaregiverLeaves={onRequestSyncCaregiverLeaves}
             onRequestSyncBoth={onRequestSyncBoth}
           />
         )}
@@ -2722,6 +3071,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminCaregiverTab
             caregivers={caregivers}
             caregiverLogs={caregiverLogs}
+            caregiverLeaves={caregiverLeaves}
             clock={clock}
             settings={settings}
             isGoogleConnected={isGoogleConnected}
@@ -2730,6 +3080,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onUpdateCaregiver={onUpdateCaregiver}
             onForceClockOut={onForceClockOutCaregiver}
             onDeleteCaregiverLog={onDeleteCaregiverLog}
+            onClearCaregiverLogs={onClearCaregiverLogs}
+            onAddCaregiverLeave={onAddCaregiverLeave}
+            onUpdateCaregiverLeave={onUpdateCaregiverLeave}
+            onDeleteCaregiverLeave={onDeleteCaregiverLeave}
             onGoogleSignIn={onGoogleSignIn}
             onRequestCreateSheet={onRequestCreateSheet}
             onRequestSyncCaregivers={onRequestSyncCaregivers}
@@ -2781,6 +3135,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       <AddCustomActionModal
         open={addCustomActionOpen}
         members={members}
+        caregivers={caregivers}
         adminPin={settings.adminPin}
         skipPinCheck
         onClose={() => setAddCustomActionOpen(false)}

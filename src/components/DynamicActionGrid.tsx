@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ChevronRight, ChevronUp, Plus, Settings, Sparkles, AlertTriangle } from 'lucide-react';
 import {
   ActionDefinition,
@@ -6,12 +6,14 @@ import {
   ActionPermission,
   AppSettings,
   Caregiver,
+  CaregiverLeaveRequest,
   CaregiverShiftLog,
   CheckInLog,
   Member,
 } from '../types/routine';
 import { ActiveScheduleContext, EffectiveClock, isMemberAllowedForAction } from '../utils/scheduleEngine';
-import { CaregiverActionCard } from './CaregiverActionCard';
+import { evaluateCaregiverStatuses } from '../utils/caregiverSchedule';
+import { ADVANCE_LEAVE_TYPE_OPTIONS, getLeaveTypeLabel } from '../utils/caregiverLeaveEngine';
 
 interface DynamicActionGridProps {
   schedule: ActiveScheduleContext;
@@ -21,13 +23,13 @@ interface DynamicActionGridProps {
   permissions: Record<string, ActionPermission>;
   caregivers: Caregiver[];
   caregiverLogs: CaregiverShiftLog[];
+  caregiverLeaves: CaregiverLeaveRequest[];
   settings: AppSettings;
   schoolJuniorCutoff: string;
   schoolSeniorCutoff: string;
   onSelectAction: (action: ActionDefinition) => void;
   onConfigureActionPermission: (action: ActionDefinition) => void;
   onOpenAddAction: () => void;
-  onOpenCaregiverModal: () => void;
   onClosePanel?: () => void;
 }
 
@@ -39,16 +41,70 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   permissions,
   caregivers,
   caregiverLogs,
+  caregiverLeaves,
   settings,
   schoolJuniorCutoff,
   schoolSeniorCutoff,
   onSelectAction,
   onConfigureActionPermission,
   onOpenAddAction,
-  onOpenCaregiverModal,
   onClosePanel,
 }) => {
   const penaltyMembers = members.filter((m) => m.noFreeDayPenalty);
+
+  const caregiverTodaySummary = useMemo(() => {
+    const evalResult = evaluateCaregiverStatuses(caregivers, caregiverLogs, clock, settings);
+
+    const onDuty = evalResult.onDutyList.map((st) => ({
+      id: st.caregiver.id,
+      nickname: st.caregiver.nickname,
+      clockIn: st.activeLog?.clockInTime ?? '-',
+      clockOut: st.unlockClockOutTimeLabel ?? '-',
+    }));
+
+    const onDutyIds = new Set(onDuty.map((item) => item.id));
+
+    const leaveMap = new Map<
+      string,
+      {
+        id: string;
+        nickname: string;
+        typeLabel: string;
+        isPending: boolean;
+        replacement?: string;
+      }
+    >();
+    for (const lv of caregiverLeaves) {
+      if (lv.status === 'cancelled') continue;
+      if (!lv.dates.includes(clock.dateKey)) continue;
+      if (leaveMap.has(lv.caregiverId)) continue;
+      const advOpt = ADVANCE_LEAVE_TYPE_OPTIONS.find((o) => o.id === lv.leaveType);
+      const typeLabel = advOpt ? advOpt.shortLabel : getLeaveTypeLabel(lv.leaveType);
+      leaveMap.set(lv.caregiverId, {
+        id: lv.caregiverId,
+        nickname: lv.caregiverNickname,
+        typeLabel,
+        isPending: lv.status === 'pending',
+        replacement: lv.replacementCaregiverName,
+      });
+    }
+    const onLeaveToday = Array.from(leaveMap.values());
+
+    const weeklyOffToday = evalResult.statuses
+      .filter(
+        (st) =>
+          st.isOffToday &&
+          !onDutyIds.has(st.caregiver.id) &&
+          !leaveMap.has(st.caregiver.id)
+      )
+      .map((st) => st.caregiver.nickname);
+
+    return {
+      onDuty,
+      onLeaveToday,
+      weeklyOffToday,
+    };
+  }, [caregivers, caregiverLogs, caregiverLeaves, clock, settings]);
 
   const getDoneCount = (actionId: ActionId) => {
     const eligible = members.filter((m) =>
@@ -65,22 +121,102 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
   return (
     <section className="bg-white/95 border-2 border-[#F9A8D4] rounded-3xl p-4 @tablet:p-6 shadow-[0_12px_32px_rgba(244,114,182,0.14)] space-y-4">
-      {/* Section Header — stacks cleanly on Mobile so Add Action button never overlaps title */}
-      <div className="flex flex-col @tablet:flex-row @tablet:items-center @tablet:justify-between gap-3 pb-3 border-b border-[#FCE7F3]">
-        <div className="min-w-0">
-          <h2 className="font-display font-bold text-base @tablet:text-xl text-[#4A2511]">
+      {/* Section Header */}
+      <div className="flex flex-col @desktop:flex-row @desktop:items-center @desktop:justify-between gap-3 pb-3 border-b border-[#FCE7F3]">
+        <div className="shrink-0">
+          <h2 className="font-display font-bold text-base @tablet:text-xl text-[#4A2511] whitespace-nowrap">
             ปุ่มคำสั่งเวลาปัจจุบัน ({clock.timeString} น.)
           </h2>
-          <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
-            แตะปุ่มของน้องเพื่อเช็คอิน หรือแตะปุ่มพี่เลี้ยงเพื่อลงเวลาเข้า–ออกงานและดูว่าใครกำลังเข้างานอยู่ตอนนี้
-          </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full @tablet:w-auto shrink-0">
+        {/* Live Caregiver Duty / Leave / Day-Off Status */}
+        <div
+          aria-live="polite"
+          className="flex-1 min-w-0 rounded-2xl bg-[#FFFBEB]/95 border border-[#FDE68A] px-3.5 py-2.5 text-xs space-y-1.5"
+        >
+          {caregiverTodaySummary.onDuty.length > 0 && (
+            <div className="flex items-start gap-2.5 leading-snug">
+              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                <span className="font-display font-semibold text-[#065F46]">เข้างาน:</span>
+              </div>
+              <div className="min-w-0 flex-1 grid grid-cols-1 @tablet:grid-cols-2 gap-x-4 gap-y-1 tabular-nums">
+                {caregiverTodaySummary.onDuty.map((item) => (
+                  <div key={item.id} className="flex items-baseline gap-1.5 whitespace-nowrap">
+                    <strong className="font-semibold text-[#4A2511]">{item.nickname}</strong>
+                    <span className="text-[#047857]">
+                      เข้า {item.clockIn} – ออก {item.clockOut} น.
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(caregiverTodaySummary.onLeaveToday.length > 0 ||
+            caregiverTodaySummary.weeklyOffToday.length > 0) && (
+            <div
+              className={`flex flex-wrap items-center gap-x-4 gap-y-1 ${
+                caregiverTodaySummary.onDuty.length > 0
+                  ? 'pt-1 border-t border-[#FDE68A]/70'
+                  : ''
+              }`}
+            >
+              {caregiverTodaySummary.onLeaveToday.length > 0 && (
+                <div className="flex items-start gap-1.5 leading-snug">
+                  <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0 mt-1.5" />
+                  <div>
+                    <span className="font-display font-semibold text-[#C2410C] mr-1">
+                      ลาวันนี้:
+                    </span>
+                    <span className="text-[#4A2511]">
+                      {caregiverTodaySummary.onLeaveToday.map((lv, idx) => (
+                        <React.Fragment key={lv.id}>
+                          {idx > 0 && <span className="text-[#D97706]/60 mx-1.5">·</span>}
+                          <strong className="font-semibold">{lv.nickname}</strong>{' '}
+                          <span className="text-[#9A3412]">({lv.typeLabel})</span>
+                          {lv.replacement && (
+                            <span className="text-[#7C4D33]"> คนแทนกะ: {lv.replacement}</span>
+                          )}
+                          {lv.isPending && (
+                            <span className="text-[#D97706]"> [รออนุมัติ]</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {caregiverTodaySummary.weeklyOffToday.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 leading-snug">
+                  {caregiverTodaySummary.weeklyOffToday.map((nickname) => (
+                    <span key={nickname} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="w-2 h-2 rounded-full bg-[#A16207]/60 shrink-0" />
+                      <strong className="font-semibold text-[#4A2511]">{nickname}</strong>
+                      <span className="font-display font-semibold text-[#78350F]">วันหยุด</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {caregiverTodaySummary.onDuty.length === 0 &&
+            caregiverTodaySummary.onLeaveToday.length === 0 &&
+            caregiverTodaySummary.weeklyOffToday.length === 0 && (
+              <div className="flex items-center gap-2 leading-snug text-[#7C4D33]">
+                <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                <span>ยังไม่มีพี่เลี้ยงลงเวลาเข้างานขณะนี้</span>
+              </div>
+            )}
+        </div>
+
+        <div className="flex items-center gap-2 w-full @desktop:w-auto shrink-0">
           <button
             type="button"
             onClick={onOpenAddAction}
-            className="flex-1 @tablet:flex-initial justify-center min-h-[44px] @tablet:min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#FDF2F8] hover:bg-[#FCE7F3] border border-[#F9A8D4] text-[#9D174D] font-display font-semibold text-xs @tablet:text-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 @desktop:flex-initial justify-center min-h-[44px] @tablet:min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#FDF2F8] hover:bg-[#FCE7F3] border border-[#F9A8D4] text-[#9D174D] font-display font-semibold text-xs @tablet:text-sm inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 text-[#DB2777] shrink-0" />
             <span>เพิ่มปุ่มคำสั่ง</span>
@@ -133,17 +269,17 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
         </div>
       )}
 
-      {/* Active Dynamic Schedule Buttons + Caregiver Clock-In/Out & On-Duty Card right beside them */}
+      {/* Active Dynamic Schedule Buttons */}
       <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3.5 items-stretch">
         {schedule.activeActions.length > 0 ? (
-          schedule.activeActions.map((action, index) => {
+          schedule.activeActions.map((action) => {
             const counts = getDoneCount(action.id);
             const isPrimaryPink =
               action.category === 'phone' ||
               action.id === 'go_school_junior' ||
               action.id === 'go_school_senior';
 
-            const kidCard = (
+            return (
               <div
                 key={action.id}
                 className={`group w-full min-h-[100px] rounded-3xl transition-all duration-150 flex items-stretch overflow-hidden ${
@@ -166,7 +302,9 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                         isPrimaryPink ? 'text-white/90' : 'text-[#5C321A]'
                       }`}
                     >
-                      {action.id === 'go_school_junior'
+                      {permissions[action.id]?.customDescription
+                        ? action.description
+                        : action.id === 'go_school_junior'
                         ? `ตรงเวลา ≤ ${schoolJuniorCutoff} น. · สายนาทีละ 5 บ. (เด็กเล็กเพดาน 20 บ.)`
                         : action.id === 'go_school_senior'
                         ? `ตรงเวลา ≤ ${schoolSeniorCutoff} น. · สายนาทีละ 5 บ. (เด็กโตเพดาน 50 บ.)`
@@ -212,48 +350,18 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                 </div>
               </div>
             );
-
-            // Place Caregiver Shift Card right next to the first kid action button (top-right slot on Tablet/Desktop!)
-            if (index === 0) {
-              return (
-                <React.Fragment key={action.id}>
-                  {kidCard}
-                  <CaregiverActionCard
-                    caregivers={caregivers}
-                    caregiverLogs={caregiverLogs}
-                    clock={clock}
-                    settings={settings}
-                    onOpenModal={onOpenCaregiverModal}
-                  />
-                </React.Fragment>
-              );
-            }
-
-            return kidCard;
           })
         ) : (
-          <>
-            {!schedule.isSaturdayFreeDay && (
-              <div className="bg-white/90 border-2 border-[#FCE7F3] rounded-3xl p-5 flex flex-col justify-center text-center">
-                <p className="font-display font-semibold text-base text-[#4A2511]">
-                  ขณะนี้ยังไม่อยู่ในช่วงเวลาปุ่มเช็คอินหลัก ({clock.timeString} น.)
-                </p>
-                <p className="text-sm text-[#7C4D33] mt-1">{schedule.upcomingHint}</p>
-              </div>
-            )}
-            <div className={schedule.isSaturdayFreeDay ? '@tablet:col-span-2' : ''}>
-              <CaregiverActionCard
-                caregivers={caregivers}
-                caregiverLogs={caregiverLogs}
-                clock={clock}
-                settings={settings}
-                onOpenModal={onOpenCaregiverModal}
-              />
+          !schedule.isSaturdayFreeDay && (
+            <div className="@tablet:col-span-2 bg-white/90 border-2 border-[#FCE7F3] rounded-3xl p-5 flex flex-col justify-center text-center">
+              <p className="font-display font-semibold text-base text-[#4A2511]">
+                ขณะนี้ยังไม่อยู่ในช่วงเวลาปุ่มเช็คอินหลัก
+              </p>
+              <p className="text-sm text-[#7C4D33] mt-1">{schedule.upcomingHint}</p>
             </div>
-          </>
+          )
         )}
       </div>
-
     </section>
   );
 };

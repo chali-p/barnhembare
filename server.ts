@@ -164,14 +164,22 @@ function checkRateLimit(req: Request, maxPerMinute = 30): boolean {
   return true;
 }
 
-function verifyAdminPinHeader(req: Request): boolean {
-  const provided = String(req.header('x-admin-pin') || '').trim();
-  const expected = String(process.env.ADMIN_PIN || '9292').trim();
+function timingSafePinEquals(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+function verifyAdminPinHeader(req: Request): boolean {
+  const provided = String(req.header('x-admin-pin') || '').trim();
+  const expectedAdmin = String(process.env.ADMIN_PIN || '9292').trim();
+  const expectedCreator = String(process.env.CREATOR_PIN || '1629').trim();
+  return (
+    timingSafePinEquals(provided, expectedAdmin) ||
+    timingSafePinEquals(provided, expectedCreator)
+  );
 }
 
 function getSafePublicBaseUrl(req: Request): string {
@@ -275,8 +283,8 @@ async function startServer() {
     express.raw({ type: 'application/json', limit: '512kb' })
   );
 
-  // Standard JSON parser for all other API routes (6MB max for base64 check-in photo)
-  app.use(express.json({ limit: '6mb' }));
+  // Standard JSON parser for all other API routes (10MB max for base64 check-in/sheet photos)
+  app.use(express.json({ limit: '10mb' }));
 
   // --------------------------------------------------------------------------
   // GET /api/time — Authoritative Internet Time (GMT+7 Asia/Bangkok)
@@ -910,6 +918,85 @@ async function startServer() {
       hour12: false,
     }).format(nowDate);
 
+    const parseAppsScriptResponse = async (
+      upstream: globalThis.Response
+    ): Promise<{
+      ok: boolean;
+      status: number;
+      appended?: number;
+      updated?: number;
+      photosSaved?: number;
+      scriptVersion?: number;
+      errorMessage?: string;
+    }> => {
+      const rawText = await upstream.text().catch(() => '');
+      const trimmed = rawText.trim();
+
+      if (!upstream.ok) {
+        return {
+          ok: false,
+          status: upstream.status,
+          errorMessage: `Google Apps Script ตอบกลับสถานะ ${upstream.status} — กรุณาตรวจสอบว่าตั้งค่าผู้มีสิทธิ์เข้าถึงเป็น "ทุกคน (Anyone)"`,
+        };
+      }
+
+      // Google Apps Script returns HTTP 200 HTML when deployment requires Google sign-in or script threw an unhandled HTML error
+      if (
+        trimmed.startsWith('<!DOCTYPE') ||
+        trimmed.startsWith('<html') ||
+        trimmed.includes('accounts.google.com')
+      ) {
+        return {
+          ok: false,
+          status: 502,
+          errorMessage:
+            'Google Apps Script ตอบกลับเป็นหน้าเข้าสู่ระบบ (HTML) — กรุณาเปิด Apps Script → ทำให้ใช้งานได้ (Deploy) → จัดการการทำให้ใช้งานได้ → ตั้งค่า "ผู้มีสิทธิ์เข้าถึง" เป็น "ทุกคน (Anyone)" ค่ะ',
+        };
+      }
+
+      if (!trimmed) {
+        return { ok: true, status: upstream.status };
+      }
+
+      try {
+        const parsed = JSON.parse(trimmed) as {
+          ok?: boolean;
+          appended?: number;
+          updated?: number;
+          photosSaved?: number;
+          scriptVersion?: number;
+          error?: string;
+        };
+        if (parsed.ok === false) {
+          const errStr = String(parsed.error || 'Apps Script แจ้งข้อผิดพลาด');
+          const needsDriveAuth = /DriveApp|permission|authorization|สิทธิ์/i.test(errStr);
+          return {
+            ok: false,
+            status: 502,
+            errorMessage: needsDriveAuth
+              ? `Apps Script ยังไม่ได้รับอนุญาตสิทธิ์ Google Drive (${errStr.slice(0, 140)}) — กรุณาเปิด Apps Script กดรันหรือ Deploy เวอร์ชันใหม่แล้วกด "อนุญาต" สิทธิ์ Google Drive ค่ะ`
+              : `Apps Script แจ้งข้อผิดพลาด: ${errStr.slice(0, 180)}`,
+          };
+        }
+        return {
+          ok: true,
+          status: upstream.status,
+          appended: typeof parsed.appended === 'number' ? parsed.appended : undefined,
+          updated: typeof parsed.updated === 'number' ? parsed.updated : undefined,
+          photosSaved: typeof parsed.photosSaved === 'number' ? parsed.photosSaved : undefined,
+          scriptVersion:
+            typeof parsed.scriptVersion === 'number' ? parsed.scriptVersion : undefined,
+        };
+      } catch {
+        return {
+          ok: false,
+          status: 502,
+          errorMessage:
+            'Google Apps Script ตอบกลับไม่ถูกต้อง (ไม่ใช่ JSON) — กรุณาตรวจสอบว่าวางโค้ด Apps Script ครบถ้วนและ Deploy เป็นเว็บแอปแล้ว',
+        };
+      }
+    };
+
     try {
       const upstream = await fetch(targetUrl, {
         method: 'POST',
@@ -928,6 +1015,7 @@ async function startServer() {
             'ส่ง LINE แล้ว',
             'หมายเหตุ',
             'เวลาบันทึก (ISO)',
+            'ภาพเช็คอิน',
           ],
           rows: [
             [
@@ -942,24 +1030,36 @@ async function startServer() {
               '-',
               'เชื่อมต่อสำเร็จ พร้อมรับข้อมูลจากทุกเครื่อง',
               nowDate.toISOString(),
+              '-',
             ],
           ],
         }),
         redirect: 'follow',
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(20_000),
       });
 
-      if (!upstream.ok) {
+      const parsed = await parseAppsScriptResponse(upstream);
+      if (!parsed.ok) {
         res.status(502).json({
           ok: false,
-          message: `Google Apps Script ตอบกลับสถานะ ${upstream.status} — กรุณาตรวจสอบว่าตั้งค่าผู้มีสิทธิ์เข้าถึงเป็น "ทุกคน (Anyone)"`,
+          message: parsed.errorMessage || 'ทดสอบส่งข้อมูลไม่สำเร็จ',
         });
         return;
       }
 
+      const scriptVer = parsed.scriptVersion ?? 1;
+      const supportsPhotos = scriptVer >= 2;
+      const supportsUnified = scriptVer >= 3;
       res.json({
         ok: true,
-        message: 'ทดสอบส่งข้อมูลเข้า Google Sheet สำเร็จแล้ว! เปิดดูแถวทดสอบในแท็บ "บันทึกเช็คอินเด็ก" ได้เลยค่ะ',
+        scriptVersion: scriptVer,
+        supportsPhotos,
+        supportsUnified,
+        message: supportsUnified
+          ? 'ทดสอบส่งข้อมูลเข้า Google Sheet สำเร็จแล้ว! (Apps Script v3 พร้อมรวมทุกอย่างใน Sheet เดียว + อัปโหลดรูปลง Google Drive อัตโนมัติ)'
+          : supportsPhotos
+          ? 'เชื่อมต่อได้แล้ว แต่โค้ด Apps Script เป็นเวอร์ชันเก่า (v2) — กรุณาคัดลอกโค้ด Apps Script v3 ไปวางและกด Deploy เวอร์ชันใหม่ เพื่อให้รวมทุกอย่างลงแท็บ "รวมทุกรายการบ้านน้องหมี" ค่ะ'
+          : 'เชื่อมต่อลิงก์นี้ได้แล้ว แต่โค้ด Apps Script ในไฟล์ยังเป็นเวอร์ชันเก่า (v1) — กรุณาคัดลอกโค้ด Apps Script v3 ไปวางทับใน Extensions → Apps Script แล้วกด Deploy เวอร์ชันใหม่ เพื่อให้รองรับรูปภาพและแท็บรวมทุกอย่างค่ะ',
       });
     } catch {
       res.status(502).json({
@@ -980,6 +1080,15 @@ async function startServer() {
       tabName?: unknown;
       headers?: unknown;
       rows?: unknown;
+      photos?: unknown;
+      mode?: unknown;
+      upsertKeys?: unknown;
+      detailKeyColumnIndex?: unknown;
+      unifiedTabName?: unknown;
+      unifiedHeaders?: unknown;
+      unifiedRows?: unknown;
+      unifiedPhotoColumnIndex?: unknown;
+      unifiedKeyColumnIndex?: unknown;
     };
 
     const clientUrl = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
@@ -1003,25 +1112,157 @@ async function startServer() {
             ? row.slice(0, 20).map((cell) =>
                 typeof cell === 'number' && Number.isFinite(cell)
                   ? cell
-                  : sanitizeText(String(cell ?? ''), 200)
+                  : sanitizeText(String(cell ?? ''), 300)
               )
             : []
         )
       : [];
 
-    if (!tabName || rows.length === 0) {
+    const unifiedTabName = sanitizeText(body.unifiedTabName, 60);
+    const unifiedHeaders = Array.isArray(body.unifiedHeaders)
+      ? body.unifiedHeaders.slice(0, 20).map((h) => sanitizeText(String(h ?? ''), 60))
+      : [];
+    const unifiedRows = Array.isArray(body.unifiedRows)
+      ? body.unifiedRows.slice(0, 500).map((row) =>
+          Array.isArray(row)
+            ? row.slice(0, 20).map((cell) =>
+                typeof cell === 'number' && Number.isFinite(cell)
+                  ? cell
+                  : sanitizeText(String(cell ?? ''), 300)
+              )
+            : []
+        )
+      : [];
+
+    const hasDetailRows = Boolean(tabName && rows.length > 0);
+    const hasUnifiedRows = Boolean(unifiedTabName && unifiedRows.length > 0);
+    if (!hasDetailRows && !hasUnifiedRows) {
       res.status(400).json({ ok: false, message: 'ไม่มีแถวข้อมูลสำหรับส่งเข้า Google Sheet' });
       return;
     }
+
+    // Validate optional photo uploads (sent separately from `rows` so old scripts never hit 50k cell limit)
+    interface ValidatedSheetPhoto {
+      rowIndex: number;
+      columnIndex: number;
+      fileName: string;
+      dataUrl: string;
+    }
+    const photos: ValidatedSheetPhoto[] = [];
+    if (Array.isArray(body.photos)) {
+      for (const item of body.photos.slice(0, 20)) {
+        if (!item || typeof item !== 'object') continue;
+        const raw = item as {
+          rowIndex?: unknown;
+          columnIndex?: unknown;
+          fileName?: unknown;
+          dataUrl?: unknown;
+        };
+        const rowIndex = Number(raw.rowIndex);
+        const columnIndex = Number(raw.columnIndex);
+        const dataUrl = typeof raw.dataUrl === 'string' ? raw.dataUrl.trim() : '';
+        if (
+          !Number.isInteger(rowIndex) ||
+          rowIndex < 0 ||
+          rowIndex >= rows.length ||
+          !Number.isInteger(columnIndex) ||
+          columnIndex < 0 ||
+          columnIndex >= 20
+        ) {
+          continue;
+        }
+        if (
+          dataUrl.length > 0 &&
+          dataUrl.length <= 2_500_000 &&
+          /^data:image\/(jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+        ) {
+          photos.push({
+            rowIndex,
+            columnIndex,
+            fileName: sanitizeText(raw.fileName, 80) || `barnhem_${Date.now()}.jpg`,
+            dataUrl,
+          });
+        }
+      }
+    }
+
+    const allowedModes = [
+      'caregiver_clock_out',
+      'caregiver_clock_in',
+      'caregiver_leave',
+      'kid_checkin',
+      'kid_extra',
+      'unified_sync',
+    ];
+    const mode =
+      typeof body.mode === 'string' && allowedModes.includes(body.mode)
+        ? body.mode
+        : undefined;
+
+    const detailKeyColumnIndex =
+      typeof body.detailKeyColumnIndex === 'number' &&
+      Number.isInteger(body.detailKeyColumnIndex) &&
+      body.detailKeyColumnIndex >= 0 &&
+      body.detailKeyColumnIndex < 20
+        ? body.detailKeyColumnIndex
+        : undefined;
+
+    const unifiedPhotoColumnIndex =
+      typeof body.unifiedPhotoColumnIndex === 'number' &&
+      Number.isInteger(body.unifiedPhotoColumnIndex) &&
+      body.unifiedPhotoColumnIndex >= 0 &&
+      body.unifiedPhotoColumnIndex < 20
+        ? body.unifiedPhotoColumnIndex
+        : undefined;
+
+    const unifiedKeyColumnIndex =
+      typeof body.unifiedKeyColumnIndex === 'number' &&
+      Number.isInteger(body.unifiedKeyColumnIndex) &&
+      body.unifiedKeyColumnIndex >= 0 &&
+      body.unifiedKeyColumnIndex < 20
+        ? body.unifiedKeyColumnIndex
+        : undefined;
+
+    const upsertKeys = Array.isArray(body.upsertKeys)
+      ? body.upsertKeys.slice(0, 500).map((k) => {
+          if (!k || typeof k !== 'object') return null;
+          const obj = k as { dateKey?: unknown; name?: unknown; clockInTime?: unknown };
+          return {
+            dateKey: sanitizeText(obj.dateKey, 20),
+            name: sanitizeText(obj.name, 60),
+            clockInTime: sanitizeText(obj.clockInTime, 16),
+          };
+        })
+      : undefined;
 
     try {
       const upstream = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tabName, headers, rows }),
+        body: JSON.stringify({
+          tabName,
+          headers,
+          rows,
+          ...(photos.length > 0 ? { photos } : {}),
+          ...(mode ? { mode } : {}),
+          ...(upsertKeys ? { upsertKeys } : {}),
+          ...(detailKeyColumnIndex !== undefined ? { detailKeyColumnIndex } : {}),
+          ...(unifiedTabName && unifiedRows.length > 0
+            ? {
+                unifiedTabName,
+                unifiedHeaders,
+                unifiedRows,
+                ...(unifiedPhotoColumnIndex !== undefined ? { unifiedPhotoColumnIndex } : {}),
+                ...(unifiedKeyColumnIndex !== undefined ? { unifiedKeyColumnIndex } : {}),
+              }
+            : {}),
+        }),
         redirect: 'follow',
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(25_000),
       });
+
+      const rawText = await upstream.text().catch(() => '');
+      const trimmed = rawText.trim();
 
       if (!upstream.ok) {
         res.status(502).json({
@@ -1031,15 +1272,82 @@ async function startServer() {
         return;
       }
 
+      if (
+        trimmed.startsWith('<!DOCTYPE') ||
+        trimmed.startsWith('<html') ||
+        trimmed.includes('accounts.google.com')
+      ) {
+        res.status(502).json({
+          ok: false,
+          message:
+            'ส่งเข้า Google Sheet ไม่สำเร็จ: ลิงก์ Apps Script ส่งหน้าเข้าสู่ระบบกลับมา กรุณาตั้งค่า Deploy → "ผู้มีสิทธิ์เข้าถึง" เป็น "ทุกคน (Anyone)" ค่ะ',
+        });
+        return;
+      }
+
+      let scriptVersion = 1;
+      let photosSaved = 0;
+      let updated = 0;
+      if (trimmed) {
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            ok?: boolean;
+            error?: string;
+            scriptVersion?: number;
+            photosSaved?: number;
+            updated?: number;
+          };
+          if (parsed.ok === false) {
+            const errStr = String(parsed.error || 'เกิดข้อผิดพลาดใน Apps Script');
+            const needsDriveAuth = /DriveApp|permission|authorization|สิทธิ์/i.test(errStr);
+            res.status(502).json({
+              ok: false,
+              message: needsDriveAuth
+                ? 'ส่งภาพเข้า Google Sheet ไม่สำเร็จ: โค้ด Apps Script ยังไม่ได้รับสิทธิ์เข้าถึง Google Drive กรุณาเปิด Apps Script กด Deploy เวอร์ชันใหม่และกด "อนุญาต" ค่ะ'
+                : `ส่งเข้า Google Sheet ไม่สำเร็จ: ${errStr.slice(0, 180)}`,
+            });
+            return;
+          }
+          if (typeof parsed.scriptVersion === 'number') scriptVersion = parsed.scriptVersion;
+          if (typeof parsed.photosSaved === 'number') photosSaved = parsed.photosSaved;
+          if (typeof parsed.updated === 'number') updated = parsed.updated;
+        } catch {
+          res.status(502).json({
+            ok: false,
+            message:
+              'ส่งเข้า Google Sheet ไม่สำเร็จ: ลิงก์ Apps Script ตอบกลับผิดรูปแบบ กรุณาตรวจสอบโค้ดและ Deploy ใหม่อีกครั้ง',
+          });
+          return;
+        }
+      }
+
+      const needsScriptUpdateForPhotos = photos.length > 0 && scriptVersion < 2;
+      const needsScriptUpdateForUnified = unifiedRows.length > 0 && scriptVersion < 3;
+      const effectiveCount = rows.length > 0 ? rows.length : unifiedRows.length;
+      const message = needsScriptUpdateForPhotos
+        ? `บันทึกข้อมูลลงแท็บ "${tabName}" แล้ว แต่ภาพยังไม่เข้า Sheet เพราะโค้ด Apps Script เป็นเวอร์ชันเก่า — กรุณาคัดลอกโค้ด Apps Script v3 ในหน้าแอดมินไป Deploy ทับ 1 ครั้งค่ะ`
+        : needsScriptUpdateForUnified && rows.length === 0
+        ? `โค้ด Apps Script เดิมยังไม่รองรับแท็บรวม "${unifiedTabName}" — กรุณาคัดลอกโค้ด Apps Script v3 ในหน้าแอดมินไป Deploy ทับ 1 ครั้งค่ะ`
+        : photosSaved > 0
+        ? `ส่งข้อมูล ${effectiveCount} รายการ พร้อมภาพถ่าย ${photosSaved} ภาพเข้า Google Sheet เรียบร้อยแล้ว`
+        : rows.length === 0
+        ? `รวบรวมข้อมูล ${unifiedRows.length} รายการเข้าแท็บ "${unifiedTabName}" เรียบร้อยแล้ว`
+        : `ส่งข้อมูล ${rows.length} รายการเข้าแท็บ "${tabName}" เรียบร้อยแล้ว`;
+
       res.json({
         ok: true,
-        appended: rows.length,
-        message: `ส่งข้อมูล ${rows.length} รายการเข้าแท็บ "${tabName}" เรียบร้อยแล้ว`,
+        appended: effectiveCount,
+        updated,
+        photosSaved,
+        scriptVersion,
+        needsScriptUpdateForPhotos,
+        needsScriptUpdateForUnified,
+        message,
       });
     } catch {
       res.status(502).json({
         ok: false,
-        message: 'เชื่อมต่อลิงก์ Google Apps Script ไม่สำเร็จ กรุณาตรวจสอบลิงก์อีกครั้ง',
+        message: 'เชื่อมต่อลิงก์ Google Apps Script ไม่สำเร็จ (หมดเวลาเชื่อมต่อหรือลิงก์ไม่ถูกต้อง)',
       });
     }
   });

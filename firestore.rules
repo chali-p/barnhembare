@@ -282,6 +282,77 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCaregiverLeaveRequest(data, leaveId) {
+      return data.keys().hasAll([
+          'id',
+          'formKind',
+          'caregiverId',
+          'caregiverNickname',
+          'leaveType',
+          'dates',
+          'startDate',
+          'endDate',
+          'quotaDays',
+          'year',
+          'noticeDays',
+          'status',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'formKind',
+          'caregiverId',
+          'caregiverNickname',
+          'leaveType',
+          'dates',
+          'startDate',
+          'endDate',
+          'quotaDays',
+          'year',
+          'noticeDays',
+          'status',
+          'reason',
+          'urgentPeriod',
+          'urgentFromTime',
+          'replacementCaregiverId',
+          'replacementCaregiverName',
+          'affectedShiftCode',
+          'affectsNightWatch',
+          'createdAtIso',
+          'updatedAtIso',
+          'adminNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == leaveId
+        && isValidId(data.id)
+        && data.formKind in ['advance', 'urgent']
+        && isValidId(data.caregiverId)
+        && data.caregiverNickname is string && data.caregiverNickname.size() >= 1 && data.caregiverNickname.size() <= 40
+        && data.leaveType in ['quota_30', 'personal', 'sick_cert', 'sick_no_cert', 'sudden', 'sick', 'swap_shift']
+        && data.dates is list && data.dates.size() >= 1 && data.dates.size() <= 31 && data.dates[0] is string
+        && isValidDateKey(data.startDate)
+        && isValidDateKey(data.endDate)
+        && data.quotaDays is number && data.quotaDays >= 0 && data.quotaDays <= 31
+        && data.year is number && data.year >= 2020 && data.year <= 2100
+        && data.noticeDays is number && data.noticeDays >= -365 && data.noticeDays <= 730
+        && data.status in ['pending', 'approved', 'admin_recorded', 'cancelled']
+        && isOptionalString(data, 'reason', 200)
+        && (!('urgentPeriod' in data) || data.urgentPeriod in ['full_day', 'half_morning', 'from_time'])
+        && (!('urgentFromTime' in data) || isValidTimeHHMM(data.urgentFromTime))
+        && isOptionalString(data, 'replacementCaregiverId', 64)
+        && isOptionalString(data, 'replacementCaregiverName', 60)
+        && (!('affectedShiftCode' in data) || data.affectedShiftCode in ['A', 'B', 'C', 'D', 'OFF'])
+        && isOptionalBool(data, 'affectsNightWatch')
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && isOptionalString(data, 'updatedAtIso', 40)
+        && isOptionalString(data, 'adminNote', 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidActionPermission(data, actionId) {
       return data.keys().hasAll([
           'actionId',
@@ -297,6 +368,11 @@ service cloud.firestore {
           'mode',
           'allowedMemberIds',
           'verificationMode',
+          'customLabel',
+          'customDescription',
+          'customStartTime',
+          'customEndTime',
+          'customTimeWindowLabel',
           'updatedAt'
         ])
         && data.actionId == actionId
@@ -309,6 +385,11 @@ service cloud.firestore {
         && data.allowedMemberIds.size() <= 60
         && (data.allowedMemberIds.size() == 0 || data.allowedMemberIds[0] is string)
         && data.verificationMode in ['no_pin', 'pin', 'both', 'camera']
+        && isOptionalString(data, 'customLabel', 100)
+        && isOptionalString(data, 'customDescription', 200)
+        && (!('customStartTime' in data) || isValidTimeHHMM(data.customStartTime))
+        && (!('customEndTime' in data) || isValidTimeHHMM(data.customEndTime))
+        && isOptionalString(data, 'customTimeWindowLabel', 80)
         && data.updatedAt is timestamp;
     }
 
@@ -344,6 +425,78 @@ service cloud.firestore {
         && isValidTimeHHMM(data.startTime)
         && isValidTimeHHMM(data.endTime)
         && data.phoneEffect in ['none', 'stored', 'with_kid', 'charging_deposit']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKidExtraRecord(data, recordId) {
+      return data.keys().hasAll([
+          'id',
+          'category',
+          'memberId',
+          'memberNickname',
+          'memberTeam',
+          'dateKey',
+          'timeString',
+          'title',
+          'status',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'category',
+          'memberId',
+          'memberNickname',
+          'memberTeam',
+          'dateKey',
+          'timeString',
+          'title',
+          'details',
+          'severity',
+          'temperatureC',
+          'location',
+          'amountBaht',
+          'shirtSize',
+          'pantsSize',
+          'shoeSize',
+          'weightKg',
+          'heightCm',
+          'healthNote',
+          'status',
+          'handledBy',
+          'handledNote',
+          'sheetSynced',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == recordId
+        && isValidId(data.id)
+        && data.category in ['illness', 'lost_item', 'purchase_request', 'receipt', 'clothing_size', 'health_metrics']
+        && isValidId(data.memberId)
+        && data.memberNickname is string && data.memberNickname.size() >= 1 && data.memberNickname.size() <= 40
+        && data.memberTeam in ['elder', 'senior', 'junior', 'house']
+        && isValidDateKey(data.dateKey)
+        && isValidTimeHHMM(data.timeString)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isOptionalString(data, 'details', 300)
+        && (!('severity' in data) || data.severity in ['low', 'medium', 'high'])
+        && (!('temperatureC' in data) || (data.temperatureC is number && data.temperatureC >= 30 && data.temperatureC <= 45))
+        && isOptionalString(data, 'location', 120)
+        && (!('amountBaht' in data) || (data.amountBaht is number && data.amountBaht >= 0 && data.amountBaht <= 1000000))
+        && isOptionalString(data, 'shirtSize', 30)
+        && isOptionalString(data, 'pantsSize', 30)
+        && isOptionalString(data, 'shoeSize', 30)
+        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 0 && data.weightKg <= 250))
+        && (!('heightCm' in data) || (data.heightCm is number && data.heightCm >= 0 && data.heightCm <= 250))
+        && isOptionalString(data, 'healthNote', 300)
+        && data.status in ['pending', 'resolved']
+        && isOptionalString(data, 'handledBy', 40)
+        && isOptionalString(data, 'handledNote', 200)
+        && isOptionalBool(data, 'sheetSynced')
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -511,6 +664,44 @@ service cloud.firestore {
         allow delete: if isHouseWorkspace(householdId) && isValidId(logId);
       }
 
+      match /caregiverLeaves/{leaveId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(leaveId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(leaveId)
+          && isValidCaregiverLeaveRequest(incoming(), leaveId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(leaveId)
+          && isValidCaregiverLeaveRequest(incoming(), leaveId)
+          && incoming().id == existing().id
+          && incoming().caregiverId == existing().caregiverId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            // Action: Edit leave details or Manager/Admin approves, assigns replacement, cancels, or updates note
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'leaveType',
+              'dates',
+              'startDate',
+              'endDate',
+              'quotaDays',
+              'year',
+              'noticeDays',
+              'reason',
+              'status',
+              'replacementCaregiverId',
+              'replacementCaregiverName',
+              'adminNote',
+              'updatedAtIso',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(leaveId);
+      }
+
       match /permissions/{actionId} {
         allow get: if isHouseWorkspace(householdId) && isValidId(actionId);
         allow list: if isHouseWorkspace(householdId);
@@ -530,6 +721,11 @@ service cloud.firestore {
               'mode',
               'allowedMemberIds',
               'verificationMode',
+              'customLabel',
+              'customDescription',
+              'customStartTime',
+              'customEndTime',
+              'customTimeWindowLabel',
               'updatedAt'
             ])
           );
@@ -562,6 +758,35 @@ service cloud.firestore {
             ])
           );
         allow delete: if isHouseWorkspace(householdId) && isValidId(actionId);
+      }
+
+      match /kidExtraRecords/{recordId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(recordId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(recordId)
+          && isValidKidExtraRecord(incoming(), recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(recordId)
+          && isValidKidExtraRecord(incoming(), recordId)
+          && incoming().id == existing().id
+          && incoming().category == existing().category
+          && incoming().memberId == existing().memberId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'handledBy',
+              'handledNote',
+              'sheetSynced',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(recordId);
       }
     }
   }

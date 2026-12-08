@@ -19,9 +19,12 @@ interface AdminLineCameraTabProps {
   hasZeroLoginWebhook: boolean;
   sharedSheetViewUrl: string;
   unsyncedKidCount: number;
+  unsyncedKidExtrasCount?: number;
   unsyncedCaregiverCount: number;
   totalKidCount: number;
+  totalKidExtrasCount?: number;
   totalCaregiverCount: number;
+  totalCaregiverLeavesCount?: number;
   sheetStatusMessage: { type: 'success' | 'error'; text: string } | null;
   onUpdateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
   onSaveSharedWebhook: (payload: {
@@ -34,7 +37,9 @@ interface AdminLineCameraTabProps {
   onGoogleSignOut: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncKids: (onlyUnsynced: boolean) => void;
+  onRequestSyncKidExtras?: (onlyUnsynced: boolean) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
+  onRequestSyncCaregiverLeaves?: () => void;
   onRequestSyncBoth: () => void;
 }
 
@@ -77,9 +82,12 @@ export const AdminLineCameraTab: React.FC<AdminLineCameraTabProps> = ({
   hasZeroLoginWebhook,
   sharedSheetViewUrl,
   unsyncedKidCount,
+  unsyncedKidExtrasCount = 0,
   unsyncedCaregiverCount,
   totalKidCount,
+  totalKidExtrasCount = 0,
   totalCaregiverCount,
+  totalCaregiverLeavesCount = 0,
   sheetStatusMessage,
   onUpdateSettings,
   onSaveSharedWebhook,
@@ -88,7 +96,9 @@ export const AdminLineCameraTab: React.FC<AdminLineCameraTabProps> = ({
   onGoogleSignOut,
   onRequestCreateSheet,
   onRequestSyncKids,
+  onRequestSyncKidExtras,
   onRequestSyncCaregivers,
+  onRequestSyncCaregiverLeaves,
   onRequestSyncBoth,
 }) => {
   return (
@@ -150,9 +160,12 @@ export const AdminLineCameraTab: React.FC<AdminLineCameraTabProps> = ({
         hasZeroLoginWebhook={hasZeroLoginWebhook}
         sharedSheetViewUrl={sharedSheetViewUrl}
         unsyncedKidCount={unsyncedKidCount}
+        unsyncedKidExtrasCount={unsyncedKidExtrasCount}
         unsyncedCaregiverCount={unsyncedCaregiverCount}
         totalKidCount={totalKidCount}
+        totalKidExtrasCount={totalKidExtrasCount}
         totalCaregiverCount={totalCaregiverCount}
+        totalCaregiverLeavesCount={totalCaregiverLeavesCount}
         sheetStatusMessage={sheetStatusMessage}
         onGoogleSignIn={onGoogleSignIn}
         onGoogleSignOut={onGoogleSignOut}
@@ -161,7 +174,9 @@ export const AdminLineCameraTab: React.FC<AdminLineCameraTabProps> = ({
         onTestSharedWebhook={onTestSharedWebhook}
         onRequestCreateSheet={onRequestCreateSheet}
         onRequestSyncKids={onRequestSyncKids}
+        onRequestSyncKidExtras={onRequestSyncKidExtras}
         onRequestSyncCaregivers={onRequestSyncCaregivers}
+        onRequestSyncCaregiverLeaves={onRequestSyncCaregiverLeaves}
         onRequestSyncBoth={onRequestSyncBoth}
       />
 

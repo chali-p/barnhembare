@@ -1,23 +1,42 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Check, KeyRound, Settings, Sparkles, Trash2, UserCheck, X } from 'lucide-react';
-import { TEAM_META } from '../data/initialData';
+import {
+  Camera,
+  Check,
+  Edit3,
+  KeyRound,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { ACTION_CATALOG, CREATOR_DEFAULT_PIN, isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
   ActionDefinition,
   ActionId,
   ActionPermission,
+  BuiltInActionId,
+  Caregiver,
+  CustomAction,
+  CustomActionScheduleType,
   Member,
   TeamId,
   VerificationMode,
 } from '../types/routine';
+import { BUILTIN_DEFAULT_TIME_WINDOWS } from '../utils/scheduleEngine';
 import { PinPad } from './PinPad';
 
 interface ActionPermissionModalProps {
   action: ActionDefinition | null;
   permission: ActionPermission | null;
   members: Member[];
+  caregivers: Caregiver[];
+  customActions?: CustomAction[];
   adminPin: string;
   onClose: () => void;
   onUpdatePermission: (actionId: ActionId, next: ActionPermission) => void;
+  onUpdateCustomAction?: (updated: CustomAction) => void;
   onDeleteCustomAction?: (actionId: ActionId) => void;
 }
 
@@ -27,39 +46,163 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
   action,
   permission,
   members,
+  caregivers,
+  customActions = [],
   adminPin,
   onClose,
   onUpdatePermission,
+  onUpdateCustomAction,
   onDeleteCustomAction,
 }) => {
   const [unlocked, setUnlocked] = useState(false);
+  const [unlockedBy, setUnlockedBy] = useState<string>('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
 
+  // Edit text & time window state
+  const [showEditDetails, setShowEditDetails] = useState(false);
+  const [editLabel, setEditLabel] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editStartTime, setEditStartTime] = useState('08:00');
+  const [editEndTime, setEditEndTime] = useState('20:00');
+  const [editTimeWindowLabel, setEditTimeWindowLabel] = useState('');
+  const [editScheduleType, setEditScheduleType] = useState<CustomActionScheduleType>('everyday');
+  const [editDetailsMsg, setEditDetailsMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
   useEffect(() => {
     setUnlocked(false);
+    setUnlockedBy('');
     setConfirmDelete(false);
+    setShowEditDetails(false);
+    setEditDetailsMsg(null);
     setPin('');
     setError('');
   }, [action]);
 
   useEffect(() => {
     if (!action || unlocked || pin.length !== 4) return;
-    if (pin === adminPin) {
+    const matchedCaregiver = caregivers.find((c) => c.pin === pin);
+    if (isAdminOrCreatorPin(pin, adminPin) || matchedCaregiver) {
       setUnlocked(true);
+      setUnlockedBy(
+        pin === CREATOR_DEFAULT_PIN
+          ? 'ผู้สร้าง'
+          : matchedCaregiver
+          ? matchedCaregiver.nickname
+          : 'แอดมิน'
+      );
       setPin('');
       setError('');
     } else {
-      setError('รหัส PIN ผู้ดูแลระบบไม่ถูกต้อง');
+      setError('รหัส PIN พี่เลี้ยงหรือแอดมินไม่ถูกต้อง');
       setShakeKey((k) => k + 1);
       const t = window.setTimeout(() => setPin(''), 300);
       return () => window.clearTimeout(t);
     }
-  }, [pin, action, unlocked, adminPin]);
+  }, [pin, action, unlocked, adminPin, caregivers]);
 
   if (!action || !permission) return null;
+
+  const openEditDetails = () => {
+    setEditDetailsMsg(null);
+    if (action.isCustom) {
+      const ca = customActions.find((item) => item.id === action.id);
+      setEditLabel(ca?.label ?? action.shortLabel);
+      setEditDescription(ca?.description ?? action.description);
+      setEditStartTime(ca?.startTime ?? '08:00');
+      setEditEndTime(ca?.endTime ?? '20:00');
+      setEditScheduleType(ca?.scheduleType ?? 'everyday');
+      setEditTimeWindowLabel('');
+    } else {
+      const builtInId = action.id as BuiltInActionId;
+      const base = ACTION_CATALOG[builtInId];
+      const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId] ?? {
+        startTime: '08:00',
+        endTime: '20:00',
+      };
+      setEditLabel(permission.customLabel || base?.label || action.label);
+      setEditDescription(permission.customDescription || base?.description || action.description);
+      setEditStartTime(permission.customStartTime || defaultTimes.startTime);
+      setEditEndTime(permission.customEndTime || defaultTimes.endTime);
+      setEditTimeWindowLabel(
+        permission.customTimeWindowLabel || base?.timeWindowLabel || action.timeWindowLabel
+      );
+    }
+    setShowEditDetails(true);
+  };
+
+  const handleSaveEditDetails = () => {
+    const trimmedLabel = editLabel.trim();
+    const trimmedDesc = editDescription.trim();
+    const start = editStartTime.trim();
+    const end = editEndTime.trim();
+
+    if (!trimmedLabel) {
+      setEditDetailsMsg({ type: 'err', text: 'กรุณากรอกชื่อปุ่มคำสั่ง' });
+      return;
+    }
+    if (!/^[0-2][0-9]:[0-5][0-9]$/.test(start) || !/^[0-2][0-9]:[0-5][0-9]$/.test(end)) {
+      setEditDetailsMsg({ type: 'err', text: 'กรุณาระบุเวลาเริ่มและเวลาปิดให้ถูกต้อง' });
+      return;
+    }
+
+    if (action.isCustom) {
+      const orig = customActions.find((item) => item.id === action.id);
+      if (orig && onUpdateCustomAction) {
+        onUpdateCustomAction({
+          ...orig,
+          label: trimmedLabel.slice(0, 80),
+          description: trimmedDesc.slice(0, 160),
+          startTime: start,
+          endTime: end,
+          scheduleType: editScheduleType,
+        });
+      }
+    } else {
+      const builtInId = action.id as BuiltInActionId;
+      const base = ACTION_CATALOG[builtInId];
+      const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId];
+      const trimmedTimeLabel = editTimeWindowLabel.trim();
+      const timesChanged =
+        defaultTimes && (start !== defaultTimes.startTime || end !== defaultTimes.endTime);
+      const autoTimeLabel =
+        trimmedTimeLabel && trimmedTimeLabel !== base?.timeWindowLabel
+          ? trimmedTimeLabel.slice(0, 80)
+          : timesChanged
+          ? `${start}–${end} น.`
+          : undefined;
+
+      onUpdatePermission(builtInId, {
+        ...permission,
+        customLabel: trimmedLabel !== base?.label ? trimmedLabel.slice(0, 100) : undefined,
+        customDescription:
+          trimmedDesc && trimmedDesc !== base?.description ? trimmedDesc.slice(0, 200) : undefined,
+        customStartTime: timesChanged ? start : undefined,
+        customEndTime: timesChanged ? end : undefined,
+        customTimeWindowLabel: autoTimeLabel,
+      });
+    }
+
+    setEditDetailsMsg({ type: 'ok', text: 'บันทึกข้อความและช่วงเวลาเรียบร้อยแล้ว' });
+    setShowEditDetails(false);
+  };
+
+  const handleResetBuiltIn = () => {
+    if (action.isCustom) return;
+    onUpdatePermission(action.id, {
+      actionId: permission.actionId,
+      allowedTeams: permission.allowedTeams,
+      mode: permission.mode,
+      allowedMemberIds: permission.allowedMemberIds,
+      verificationMode: permission.verificationMode,
+    });
+    setEditDetailsMsg({ type: 'ok', text: 'คืนค่าข้อความและเวลาเริ่มต้นแล้ว' });
+    setShowEditDetails(false);
+  };
 
   const toggleTeam = (team: TeamId) => {
     const exists = permission.allowedTeams.includes(team);
@@ -141,12 +284,15 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                 id="action-perm-modal-title"
                 className="font-display font-bold text-base sm:text-lg text-[#4A2511] truncate"
               >
-                ตั้งค่าผู้มีสิทธิ์: {action.shortLabel}
+                ตั้งค่าปุ่มคำสั่ง:{' '}
+                {action.isCustom
+                  ? customActions.find((c) => c.id === action.id)?.label ?? action.shortLabel
+                  : permission.customLabel || action.shortLabel}
               </h2>
               <p className="text-xs text-[#7C4D33] truncate">
                 {unlocked
-                  ? `เลือกได้แล้ว ${activeAllowedCount} จาก ${members.length} คน`
-                  : 'กรอกรหัส PIN พี่เลี้ยงเพื่อตั้งค่าสิทธิ์'}
+                  ? `ปลดล็อกโดย ${unlockedBy} · เลือกได้แล้ว ${activeAllowedCount}/${members.length} คน`
+                  : 'กรอกรหัส PIN พี่เลี้ยงทุกคน (4 หลัก) หรือแอดมิน'}
               </p>
             </div>
           </div>
@@ -173,13 +319,189 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                 }}
                 errorMessage={error}
                 shakeKey={shakeKey}
-                label="ยืนยันรหัส PIN พี่เลี้ยง (Admin)"
-                helperText="เพื่อป้องกันเด็กเปลี่ยนสิทธิ์การกดปุ่มด้วยตนเอง"
+                label="ยืนยันรหัส PIN พี่เลี้ยง (4 หลัก) หรือแอดมิน"
+                helperText="พี่เลี้ยงทุกคนใช้รหัส PIN ของตนเองเพื่อแก้ไขสิทธิ์ ข้อความ และเวลาของปุ่มคำสั่งได้เลย"
               />
             </div>
           ) : (
             <div className="space-y-5">
-              {/* Verification Method Setting (Admin controls whether Camera check-in is allowed) */}
+              {/* Collapsible Edit Title / Description / Active Time Window */}
+              <div className="rounded-2xl bg-[#FDF2F8]/80 border border-[#FBCFE8] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-display font-bold text-sm text-[#4A2511] flex items-center gap-1.5">
+                      <Edit3 className="w-4 h-4 text-[#DB2777] shrink-0" />
+                      <span>แก้ไขข้อความและช่วงเวลาของปุ่ม</span>
+                    </p>
+                    <p className="text-[11px] text-[#7C4D33] mt-0.5 truncate">
+                      {action.timeWindowLabel} · {action.description}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (showEditDetails ? setShowEditDetails(false) : openEditDetails())}
+                    className={`min-h-[34px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 ${
+                      showEditDetails
+                        ? 'bg-[#DB2777] border-[#DB2777] text-white'
+                        : 'bg-white hover:bg-[#FFFBEB] border-[#F9A8D4] text-[#9D174D]'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{showEditDetails ? 'ซ่อนฟอร์ม' : 'แก้ไขข้อความ/เวลา'}</span>
+                  </button>
+                </div>
+
+                {editDetailsMsg && !showEditDetails && (
+                  <p
+                    className={`text-xs font-semibold ${
+                      editDetailsMsg.type === 'ok' ? 'text-[#047857]' : 'text-[#BE123C]'
+                    }`}
+                  >
+                    {editDetailsMsg.text}
+                  </p>
+                )}
+
+                {showEditDetails && (
+                  <div className="space-y-2.5 pt-2 border-t border-[#FBCFE8]">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                        ชื่อปุ่มคำสั่ง
+                      </label>
+                      <input
+                        type="text"
+                        value={editLabel}
+                        onChange={(e) => setEditLabel(e.target.value)}
+                        maxLength={action.isCustom ? 80 : 100}
+                        className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs sm:text-sm text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                        รายละเอียด / ข้อความอธิบาย
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        maxLength={action.isCustom ? 160 : 200}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6] resize-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                          เวลาเริ่มเปิดปุ่ม
+                        </label>
+                        <input
+                          type="time"
+                          value={editStartTime}
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
+                            setEditStartTime(nextStart);
+                            if (!action.isCustom && nextStart && editEndTime) {
+                              setEditTimeWindowLabel(`${nextStart}–${editEndTime} น.`);
+                            }
+                          }}
+                          className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                          เวลาปิดปุ่ม
+                        </label>
+                        <input
+                          type="time"
+                          value={editEndTime}
+                          onChange={(e) => {
+                            const nextEnd = e.target.value;
+                            setEditEndTime(nextEnd);
+                            if (!action.isCustom && editStartTime && nextEnd) {
+                              setEditTimeWindowLabel(`${editStartTime}–${nextEnd} น.`);
+                            }
+                          }}
+                          className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                        />
+                      </div>
+                    </div>
+
+                    {action.isCustom ? (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                          วันแสดงผลปุ่ม
+                        </label>
+                        <select
+                          value={editScheduleType}
+                          onChange={(e) =>
+                            setEditScheduleType(e.target.value as CustomActionScheduleType)
+                          }
+                          className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                        >
+                          <option value="everyday">ทุกวันตามเวลาที่กำหนด</option>
+                          <option value="school_weekdays">เฉพาะวันเรียนปกติ</option>
+                          <option value="weekends_holidays">เฉพาะวันหยุด / เสาร์-อาทิตย์</option>
+                          <option value="always">แสดงตลอด 24 ชม.</option>
+                        </select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
+                          ข้อความแสดงช่วงเวลา
+                        </label>
+                        <input
+                          type="text"
+                          value={editTimeWindowLabel}
+                          onChange={(e) => setEditTimeWindowLabel(e.target.value)}
+                          maxLength={80}
+                          className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                        />
+                      </div>
+                    )}
+
+                    {editDetailsMsg && editDetailsMsg.type === 'err' && (
+                      <p className="text-xs font-semibold text-[#BE123C]">{editDetailsMsg.text}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div>
+                        {!action.isCustom &&
+                          (permission.customLabel ||
+                            permission.customDescription ||
+                            permission.customStartTime ||
+                            permission.customEndTime ||
+                            permission.customTimeWindowLabel) && (
+                            <button
+                              type="button"
+                              onClick={handleResetBuiltIn}
+                              className="text-xs font-semibold text-[#9D174D] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>คืนค่าเริ่มต้น</span>
+                            </button>
+                          )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowEditDetails(false)}
+                          className="min-h-[36px] px-3 rounded-xl bg-white border border-[#FCE7F3] text-xs font-semibold text-[#7C4D33] cursor-pointer"
+                        >
+                          ยกเลิก
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveEditDetails}
+                          className="min-h-[36px] px-4 rounded-xl bg-[#F472B6] hover:bg-[#EC4899] text-white text-xs font-display font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>บันทึก</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Verification Method Setting (Caregivers & Admin control whether Camera check-in is allowed) */}
               <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 space-y-2.5">
                 <div>
                   <p className="font-display font-bold text-sm text-[#4A2511] flex items-center gap-1.5">

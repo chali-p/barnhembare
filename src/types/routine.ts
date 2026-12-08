@@ -121,6 +121,11 @@ export interface ActionPermission {
   mode: 'team' | 'individual';
   allowedMemberIds: string[];
   verificationMode?: VerificationMode; // Default 'pin' — Admin must explicitly enable 'both' or 'camera'
+  customLabel?: string; // Optional admin-edited title override
+  customDescription?: string; // Optional admin-edited description override
+  customStartTime?: string; // Optional admin-edited start time ("HH:MM")
+  customEndTime?: string; // Optional admin-edited end time ("HH:MM")
+  customTimeWindowLabel?: string; // Optional admin-edited displayed time text
 }
 
 export interface MockTimeConfig {
@@ -186,12 +191,115 @@ export interface CaregiverShiftLog {
   note?: string;
 }
 
+export type CaregiverLeaveFormKind = 'advance' | 'urgent';
+
+export type CaregiverAdvanceLeaveType =
+  | 'quota_30' // ใช้วันหยุด 30 วัน
+  | 'personal' // ลากิจ
+  | 'sick_cert' // ลาป่วย (มีใบรับรองแพทย์)
+  | 'sick_no_cert'; // ลาป่วย (ไม่มีใบรับรองแพทย์)
+
+export type CaregiverUrgentLeaveType =
+  | 'sudden' // ลากะทันหัน
+  | 'sick' // ลาป่วย
+  | 'personal' // ลากิจ
+  | 'swap_shift'; // แลกกะ
+
+export type CaregiverLeaveType = CaregiverAdvanceLeaveType | CaregiverUrgentLeaveType;
+
+export type CaregiverLeaveStatus =
+  | 'pending' // รออนุมัติ (สีส้มบนปฏิทิน)
+  | 'approved' // อนุมัติแล้ว / รับทราบแล้ว (สีเขียวบนปฏิทิน)
+  | 'admin_recorded' // แอดมินบันทึกโดยตรง (สีน้ำเงินบนปฏิทิน)
+  | 'cancelled'; // ยกเลิกลา
+
+export type CaregiverUrgentPeriod = 'full_day' | 'half_morning' | 'from_time';
+
+export interface CaregiverLeaveRequest {
+  id: string;
+  formKind: CaregiverLeaveFormKind;
+  caregiverId: string;
+  caregiverNickname: string;
+  leaveType: CaregiverLeaveType;
+  dates: string[]; // Sorted unique YYYY-MM-DD (weekly off days excluded for advance leave)
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  quotaDays: number; // Quota days deducted (0 for swap_shift; weekly off days excluded)
+  year: number; // Gregorian year (e.g. 2026) — quota resets every year, no rollover
+  noticeDays: number; // Calendar days between submission date and startDate
+  status: CaregiverLeaveStatus;
+  reason?: string;
+  urgentPeriod?: CaregiverUrgentPeriod;
+  urgentFromTime?: string; // e.g. '11:00' | '13:00' | '15:00' | '17:00'
+  replacementCaregiverId?: string; // Caregiver ID or 'manager_assign'
+  replacementCaregiverName?: string;
+  affectedShiftCode?: CaregiverShiftCode | 'OFF';
+  affectsNightWatch?: boolean;
+  createdAtIso: string; // Used for FIFO admin consideration order
+  updatedAtIso?: string;
+  adminNote?: string;
+}
+
+export interface CaregiverLeaveUpdatePatch {
+  leaveType?: CaregiverLeaveType;
+  dates?: string[];
+  startDate?: string;
+  endDate?: string;
+  quotaDays?: number;
+  year?: number;
+  noticeDays?: number;
+  reason?: string;
+  status?: CaregiverLeaveStatus;
+  replacementCaregiverId?: string;
+  replacementCaregiverName?: string;
+  adminNote?: string;
+  updatedAtIso?: string;
+}
+
 export interface FaqItem {
   id: string;
   question: string;
   answer: string;
   keywords?: string[]; // Extra Thai keywords to trigger this answer automatically
   isPopular: boolean; // Show as a quick-tap chip in the Q&A modal
+}
+
+export type KidExtraCategory =
+  | 'illness' // 1. แจ้งเจ็บป่วย
+  | 'lost_item' // 2. แจ้งของหาย
+  | 'purchase_request' // 3. เบิกซื้อของ/ใบเสร็จ
+  | 'receipt' // 4. ใบเสร็จต่างๆ
+  | 'clothing_size' // 5. อัพเดทไซส์เสื้อผ้ารองเท้า
+  | 'health_metrics'; // 6. อัพเดทสุขภาพ น้ำหนัก ส่วนสูง
+
+export type KidExtraStatus = 'pending' | 'resolved';
+
+export interface KidExtraRecord {
+  id: string;
+  category: KidExtraCategory;
+  memberId: string; // Child member ID or 'house' for general house receipt
+  memberNickname: string;
+  memberTeam: TeamId | 'house';
+  dateKey: string; // YYYY-MM-DD
+  timeString: string; // HH:MM
+  title: string; // Primary item / symptom / summary
+  details?: string; // Symptoms, lost location, notes
+  severity?: 'low' | 'medium' | 'high'; // For illness
+  temperatureC?: number; // Optional body temperature for illness
+  location?: string; // Last seen location for lost_item
+  amountBaht?: number; // For purchase_request / receipt
+  shirtSize?: string; // For clothing_size
+  pantsSize?: string; // For clothing_size
+  shoeSize?: string; // For clothing_size
+  weightKg?: number; // For health_metrics
+  heightCm?: number; // For health_metrics
+  healthNote?: string; // Allergies / health observations for health_metrics
+  photoDataUrl?: string; // Local-only compressed JPEG thumbnail (never stored in Firestore)
+  status: KidExtraStatus;
+  handledBy?: string; // Caregiver / Admin nickname who resolved it
+  handledNote?: string;
+  sheetSynced?: boolean;
+  createdAtIso: string;
 }
 
 export interface AppStateData {
@@ -203,6 +311,8 @@ export interface AppStateData {
   faqItems: FaqItem[];
   caregivers: Caregiver[];
   caregiverLogs: CaregiverShiftLog[];
+  caregiverLeaves: CaregiverLeaveRequest[];
+  kidExtraRecords: KidExtraRecord[];
   settings: AppSettings;
 }
 

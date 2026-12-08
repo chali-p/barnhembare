@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Briefcase,
+  CalendarCheck2,
   CalendarDays,
   Camera,
   CheckCircle2,
@@ -11,21 +12,36 @@ import {
   History,
   Info,
   KeyRound,
+  Lock,
   LogIn,
   LogOut,
   Moon,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
   X,
+  Zap,
 } from 'lucide-react';
+import { isAdminOrCreatorPin } from '../data/initialData';
 import {
   ActionDefinition,
+  ActionId,
+  ActionPermission,
   AppSettings,
   Caregiver,
+  CaregiverLeaveRequest,
+  CaregiverLeaveUpdatePatch,
   CaregiverShiftCode,
   CaregiverShiftLog,
+  CustomAction,
   Member,
 } from '../types/routine';
+import {
+  formatThaiShortDate,
+  getLeaveStatusMeta,
+  getLeaveTypeLabel,
+} from '../utils/caregiverLeaveEngine';
 import {
   CAREGIVER_PRE_OPEN_MINUTES,
   CAREGIVER_SHIFT_DURATION_HOURS,
@@ -44,19 +60,38 @@ import {
 } from '../utils/caregiverSchedule';
 import { EffectiveClock } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
+import { AddCustomActionModal } from './AddCustomActionModal';
+import { AdminCaregiverLeaveSection } from './AdminCaregiverLeaveSection';
+import { BearCaregiverCalendar } from './BearCaregiverCalendar';
 import { CameraCheckInView } from './CameraCheckInView';
+import { CaregiverActionPermissionsTab } from './CaregiverActionPermissionsTab';
+import { CaregiverAdvanceLeaveForm } from './CaregiverAdvanceLeaveForm';
+import { CaregiverUrgentLeaveForm } from './CaregiverUrgentLeaveForm';
 import { PinPad } from './PinPad';
 
 export interface CaregiverAttendanceSubmissionMeta {
   method: 'pin' | 'camera';
   photoDataUrl?: string;
   internetTimeText?: string;
+  targetDateKey?: string;
+}
+
+export interface CaregiverAttendanceSyncResult {
+  sheetAttempted: boolean;
+  sheetOk: boolean;
+  photosSaved: number;
+  needsScriptUpdateForPhotos: boolean;
+  sheetMessage: string;
 }
 
 interface CaregiverShiftModalProps {
   open: boolean;
+  members: Member[];
   caregivers: Caregiver[];
   caregiverLogs: CaregiverShiftLog[];
+  caregiverLeaves: CaregiverLeaveRequest[];
+  permissions: Record<string, ActionPermission>;
+  customActions: CustomAction[];
   clock: EffectiveClock;
   settings: AppSettings;
   internetTimeOffsetMs: number;
@@ -72,18 +107,37 @@ interface CaregiverShiftModalProps {
     shiftCode: CaregiverShiftCode,
     isSwapShift: boolean,
     meta: CaregiverAttendanceSubmissionMeta
-  ) => Promise<void> | void;
+  ) => Promise<CaregiverAttendanceSyncResult | void> | void;
   onClockOut: (
     logId: string,
     meta?: CaregiverAttendanceSubmissionMeta
-  ) => Promise<void> | void;
+  ) => Promise<CaregiverAttendanceSyncResult | void> | void;
   onUpdateCaregiver: (caregiverId: string, patch: Partial<Caregiver>) => void;
+  onDeleteCaregiverLog: (logId: string) => void;
+  onClearCaregiverLogs: (mode: 'on_duty' | 'today' | 'all') => void;
+  onAddCaregiverLeave: (leave: CaregiverLeaveRequest) => void;
+  onUpdateCaregiverLeave: (leaveId: string, patch: CaregiverLeaveUpdatePatch) => void;
+  onDeleteCaregiverLeave: (leaveId: string) => void;
+  onUpdatePermission: (actionId: ActionId, next: ActionPermission) => void;
+  onAddCustomAction: (
+    action: Omit<CustomAction, 'id'>,
+    permission: Omit<ActionPermission, 'actionId'>
+  ) => void;
+  onUpdateCustomAction: (updated: CustomAction) => void;
+  onDeleteCustomAction: (actionId: ActionId) => void;
   onGoogleSignIn: () => void;
   onRequestCreateSheet: (customTitle?: string) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
 }
 
-type ModalTab = 'attendance' | 'schedule' | 'history';
+type ModalTab =
+  | 'attendance'
+  | 'leave_advance'
+  | 'leave_urgent'
+  | 'schedule'
+  | 'history'
+  | 'action_perms'
+  | 'admin_clear';
 
 interface PendingAction {
   type: 'clock_in' | 'clock_out';
@@ -92,10 +146,17 @@ interface PendingAction {
   shiftCode?: CaregiverShiftCode;
   isSwapShift?: boolean;
   logId?: string;
+  targetDateKey?: string;
 }
 
 type ModalSubView =
   | { kind: 'main' }
+  | {
+      kind: 'quick_pin_identify';
+      chosenDateKey: string;
+      identifiedCaregiver: Caregiver | null;
+      shiftCode: CaregiverShiftCode;
+    }
   | { kind: 'pin_verify'; action: PendingAction }
   | { kind: 'camera_capture'; action: PendingAction }
   | {
@@ -135,8 +196,12 @@ function buildCaregiverAdapterAction(action: PendingAction): ActionDefinition {
 
 export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   open,
+  members,
   caregivers,
   caregiverLogs,
+  caregiverLeaves,
+  permissions,
+  customActions,
   clock,
   settings,
   internetTimeOffsetMs,
@@ -150,11 +215,22 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   onClockIn,
   onClockOut,
   onUpdateCaregiver,
+  onDeleteCaregiverLog,
+  onClearCaregiverLogs,
+  onAddCaregiverLeave,
+  onUpdateCaregiverLeave,
+  onDeleteCaregiverLeave,
+  onUpdatePermission,
+  onAddCustomAction,
+  onUpdateCustomAction,
+  onDeleteCustomAction,
   onGoogleSignIn,
   onRequestCreateSheet,
   onRequestSyncCaregivers,
 }) => {
   const [activeTab, setActiveTab] = useState<ModalTab>('attendance');
+  const [addActionOpenInHub, setAddActionOpenInHub] = useState(false);
+  const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>(clock.dateKey);
   const [selectedShifts, setSelectedShifts] = useState<Record<string, CaregiverShiftCode>>({});
   const [subView, setSubView] = useState<ModalSubView>({ kind: 'main' });
   const [pinValue, setPinValue] = useState('');
@@ -170,22 +246,57 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     subtitle: string;
   } | null>(null);
   const [lastCompletedBanner, setLastCompletedBanner] = useState<string | null>(null);
+  const [lastSheetSyncResult, setLastSheetSyncResult] =
+    useState<CaregiverAttendanceSyncResult | null>(null);
+
+  // Admin Tab state (always locked on modal open)
+  const [adminClearUnlocked, setAdminClearUnlocked] = useState(false);
+  const [adminSubSection, setAdminSubSection] = useState<'leaves' | 'clear_logs'>('leaves');
+  const [adminClearPin, setAdminClearPin] = useState('');
+  const [adminClearPinError, setAdminClearPinError] = useState('');
+  const [adminClearShakeKey, setAdminClearShakeKey] = useState(0);
+  const [clearCaregiverFilter, setClearCaregiverFilter] = useState<string>('all');
+  const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
+  const [confirmBulkClearMode, setConfirmBulkClearMode] = useState<'on_duty' | 'today' | 'all' | null>(null);
 
   const summary = useMemo(
     () => evaluateCaregiverStatuses(caregivers, caregiverLogs, clock, settings),
     [caregivers, caregiverLogs, clock, settings]
   );
 
+  const pendingLeaveCount = useMemo(
+    () => caregiverLeaves.filter((l) => l.status === 'pending').length,
+    [caregiverLeaves]
+  );
+
+  const leavesOnSelectedDate = useMemo(
+    () =>
+      caregiverLeaves.filter(
+        (l) => l.status !== 'cancelled' && l.dates.includes(selectedAttendanceDate)
+      ),
+    [caregiverLeaves, selectedAttendanceDate]
+  );
+
   // Reset modal state when opened
   useEffect(() => {
     if (open) {
       setActiveTab('attendance');
+      setSelectedAttendanceDate(clock.dateKey);
       setSubView({ kind: 'main' });
       setPinValue('');
       setPinError('');
       setIsSubmittingCamera(false);
       setPreviewPhoto(null);
       setLastCompletedBanner(null);
+      setLastSheetSyncResult(null);
+      setAdminClearUnlocked(false);
+      setAdminSubSection('leaves');
+      setAdminClearPin('');
+      setAdminClearPinError('');
+      setClearCaregiverFilter('all');
+      setConfirmDeleteLogId(null);
+      setConfirmBulkClearMode(null);
+      setAddActionOpenInHub(false);
       const initialMap: Record<string, CaregiverShiftCode> = {};
       summary.statuses.forEach((st) => {
         initialMap[st.caregiver.id] = st.scheduledShift ?? 'B';
@@ -210,10 +321,36 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     return caregiverLogs.filter((l) => l.caregiverId === historyCaregiverFilter);
   }, [caregiverLogs, historyCaregiverFilter]);
 
+  const filteredClearLogs = useMemo(() => {
+    if (clearCaregiverFilter === 'all') return caregiverLogs;
+    return caregiverLogs.filter((l) => l.caregiverId === clearCaregiverFilter);
+  }, [caregiverLogs, clearCaregiverFilter]);
+
+  const todayCaregiverLogsCount = useMemo(
+    () => caregiverLogs.filter((l) => l.dateKey === clock.dateKey).length,
+    [caregiverLogs, clock.dateKey]
+  );
+
   const unsyncedCaregiverCount = useMemo(
     () => caregiverLogs.filter((l) => !l.sheetSynced).length,
     [caregiverLogs]
   );
+
+  const handleAdminClearPinChange = (nextVal: string) => {
+    setAdminClearPin(nextVal);
+    if (adminClearPinError) setAdminClearPinError('');
+    if (nextVal.length === 4) {
+      if (isAdminOrCreatorPin(nextVal, settings.adminPin)) {
+        setAdminClearUnlocked(true);
+        setAdminClearPin('');
+        setAdminClearPinError('');
+      } else {
+        setAdminClearPinError('รหัสแอดมินไม่ถูกต้อง กรุณาลองใหม่อีกครั้งนะคะ');
+        setAdminClearShakeKey((k) => k + 1);
+        setAdminClearPin('');
+      }
+    }
+  };
 
   if (!open) return null;
 
@@ -222,12 +359,21 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     caregiver: Caregiver,
     shiftCode: CaregiverShiftCode,
     isSwapShift: boolean,
-    mode: 'pin' | 'camera'
+    mode: 'pin' | 'camera',
+    targetDateKey?: string
   ) => {
+    const resolvedDateKey = targetDateKey || selectedAttendanceDate || clock.dateKey;
     setLastCompletedBanner(null);
     setPinValue('');
     setPinError('');
-    const action: PendingAction = { type: 'clock_in', mode, caregiver, shiftCode, isSwapShift };
+    const action: PendingAction = {
+      type: 'clock_in',
+      mode,
+      caregiver,
+      shiftCode,
+      isSwapShift,
+      targetDateKey: resolvedDateKey,
+    };
     if (settings.caregiverRequirePin) {
       setSubView({ kind: 'pin_verify', action });
       return;
@@ -236,13 +382,38 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setSubView({ kind: 'camera_capture', action });
       return;
     }
-    void onClockIn(caregiver, shiftCode, isSwapShift, { method: 'pin' });
+    void onClockIn(caregiver, shiftCode, isSwapShift, {
+      method: 'pin',
+      targetDateKey: resolvedDateKey,
+    });
     const clockOutAtText = formatTimeFromMs(
       getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
     );
     setLastCompletedBanner(
       `${caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
     );
+  };
+
+  // Bear Calendar date-first PIN flow: tap date -> enter 4-digit PIN -> choose Camera or Submit!
+  const handleQuickPinIdentifyComplete = (code: string) => {
+    if (subView.kind !== 'quick_pin_identify') return;
+    const matched = caregivers.find((cg) => cg.pin === code);
+    if (!matched) {
+      setPinError('ไม่พบรหัส PIN พี่เลี้ยงนี้ กรุณาลองใหม่อีกครั้งนะคะ');
+      setPinShakeKey((k) => k + 1);
+      setPinValue('');
+      return;
+    }
+    const cgStatus = summary.statuses.find((s) => s.caregiver.id === matched.id);
+    const defaultShift = selectedShifts[matched.id] ?? cgStatus?.scheduledShift ?? 'B';
+    setPinValue('');
+    setPinError('');
+    setSubView({
+      kind: 'quick_pin_identify',
+      chosenDateKey: subView.chosenDateKey,
+      identifiedCaregiver: matched,
+      shiftCode: defaultShift,
+    });
   };
 
   // Clock-out: respects caregiverRequirePin (default true) and supports PIN or Camera
@@ -264,14 +435,16 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setSubView({ kind: 'camera_capture', action });
       return;
     }
-    void onClockOut(logId, { method: 'pin' });
+    void Promise.resolve(onClockOut(logId, { method: 'pin' })).then((syncRes) => {
+      setLastSheetSyncResult(syncRes ?? null);
+    });
     setLastCompletedBanner(`บันทึกออกงานของ ${caregiver.nickname} เรียบร้อยแล้ว`);
   };
 
   const handleAttendancePinComplete = async (code: string) => {
     if (subView.kind !== 'pin_verify') return;
     const { action } = subView;
-    if (code === action.caregiver.pin || code === settings.adminPin) {
+    if (code === action.caregiver.pin || isAdminOrCreatorPin(code, settings.adminPin)) {
       setPinValue('');
       setPinError('');
       // If camera mode selected, proceed straight into barnhem camera viewfinder after PIN verification
@@ -280,9 +453,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
         return;
       }
       if (action.type === 'clock_in' && action.shiftCode) {
-        await onClockIn(action.caregiver, action.shiftCode, Boolean(action.isSwapShift), {
+        const syncRes = await onClockIn(action.caregiver, action.shiftCode, Boolean(action.isSwapShift), {
           method: 'pin',
+          targetDateKey: action.targetDateKey,
         });
+        setLastSheetSyncResult(syncRes ?? null);
         const clockOutAtText = formatTimeFromMs(
           getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
         );
@@ -290,7 +465,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           `${action.caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[action.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
         );
       } else if (action.type === 'clock_out' && action.logId) {
-        await onClockOut(action.logId, { method: 'pin' });
+        const syncRes = await onClockOut(action.logId, { method: 'pin' });
+        setLastSheetSyncResult(syncRes ?? null);
         setLastCompletedBanner(`${action.caregiver.nickname} บันทึกออกงานสำเร็จ`);
       }
       setSubView({ kind: 'main' });
@@ -311,11 +487,18 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     setIsSubmittingCamera(true);
     try {
       if (action.type === 'clock_in' && action.shiftCode) {
-        await onClockIn(action.caregiver, action.shiftCode, Boolean(action.isSwapShift), {
-          method: 'camera',
-          photoDataUrl,
-          internetTimeText,
-        });
+        const syncRes = await onClockIn(
+          action.caregiver,
+          action.shiftCode,
+          Boolean(action.isSwapShift),
+          {
+            method: 'camera',
+            photoDataUrl,
+            internetTimeText,
+            targetDateKey: action.targetDateKey,
+          }
+        );
+        setLastSheetSyncResult(syncRes ?? null);
         const fallbackClockOutText = `${formatTimeFromMs(
           getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
         )} น.`;
@@ -323,11 +506,12 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           `${action.caregiver.nickname} ถ่ายภาพเข้างาน${CAREGIVER_SHIFTS[action.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutTimeText || fallbackClockOutText}`
         );
       } else if (action.type === 'clock_out' && action.logId) {
-        await onClockOut(action.logId, {
+        const syncRes = await onClockOut(action.logId, {
           method: 'camera',
           photoDataUrl,
           internetTimeText,
         });
+        setLastSheetSyncResult(syncRes ?? null);
         setLastCompletedBanner(`${action.caregiver.nickname} ถ่ายภาพออกงานสำเร็จ`);
       }
       setSubView({ kind: 'main' });
@@ -341,7 +525,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     if (subView.kind !== 'change_pin' || !subView.caregiver) return;
 
     if (subView.step === 'verify_old') {
-      if (code === subView.caregiver.pin || code === settings.adminPin) {
+      if (code === subView.caregiver.pin || isAdminOrCreatorPin(code, settings.adminPin)) {
         setPinValue('');
         setPinError('');
         setSubView({
@@ -470,6 +654,200 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           </div>
         </div>
 
+        {/* SUB-VIEW 0: Bear Calendar Date -> PIN -> Camera or Quick Submit */}
+        {subView.kind === 'quick_pin_identify' && (
+          <div className="p-5 @tablet:p-7 overflow-y-auto">
+            {!subView.identifiedCaregiver ? (
+              <div className="max-w-sm mx-auto space-y-5 text-center">
+                <div className="space-y-1">
+                  <div className="w-12 h-12 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] text-2xl flex items-center justify-center mx-auto">
+                    🐻
+                  </div>
+                  <h3 className="font-display font-bold text-lg text-[#4A2511]">
+                    ใส่รหัสผ่าน (PIN) เข้างาน
+                  </h3>
+                  <p className="text-xs text-[#7C4D33]">
+                    วันที่เลือก:{' '}
+                    <strong className="text-[#B45309]">
+                      {formatThaiShortDate(subView.chosenDateKey)}
+                    </strong>{' '}
+                    · ใส่รหัส PIN 4 หลักของพี่เลี้ยงเพื่อไปหน้าถ่ายรูปเข้างานหรือกดส่ง
+                  </p>
+                </div>
+
+                <PinPad
+                  value={pinValue}
+                  shakeKey={pinShakeKey}
+                  onChange={(next) => {
+                    setPinValue(next);
+                    setPinError('');
+                    if (next.length === 4) {
+                      handleQuickPinIdentifyComplete(next);
+                    }
+                  }}
+                  errorMessage={pinError}
+                />
+              </div>
+            ) : (
+              (() => {
+                const cg = subView.identifiedCaregiver!;
+                const cgStatus = summary.statuses.find((s) => s.caregiver.id === cg.id);
+                const chosenShift = subView.shiftCode;
+                const chosenShiftDef = CAREGIVER_SHIFTS[chosenShift];
+                const isSwap = cgStatus?.scheduledShift !== chosenShift;
+
+                return (
+                  <div className="max-w-md mx-auto space-y-5">
+                    <div className="rounded-3xl bg-[#FFFBEB] border-2 border-[#FDE68A] p-4 flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-white border border-[#FCD34D] flex items-center justify-center text-2xl shrink-0">
+                        {cg.emoji}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display font-bold text-base text-[#4A2511]">
+                          ยืนยันตัวตนสำเร็จ: {cg.nickname} ({cg.englishName})
+                        </div>
+                        <div className="text-xs text-[#7C4D33] tabular-nums">
+                          วันที่ลงเวลา: <strong>{formatThaiShortDate(subView.chosenDateKey)}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {cgStatus?.activeLog ? (
+                      <div className="rounded-3xl bg-[#F0FDFA] border-2 border-[#5EEAD4] p-4 space-y-3 text-center">
+                        <p className="text-sm font-display font-bold text-[#0F766E]">
+                          {cg.nickname} กำลังเข้างานอยู่ ({CAREGIVER_SHIFTS[cgStatus.activeLog.shiftCode].label})
+                        </p>
+                        <p className="text-xs text-[#5C321A] tabular-nums">
+                          เข้างานเวลา {cgStatus.activeLog.clockInTime} น. · ทำงานแล้ว{' '}
+                          {formatDurationThai(cgStatus.elapsedMs)}
+                        </p>
+                        {cgStatus.canClockOut ? (
+                          <div className="grid grid-cols-2 gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSubView({
+                                  kind: 'camera_capture',
+                                  action: {
+                                    type: 'clock_out',
+                                    mode: 'camera',
+                                    caregiver: cg,
+                                    shiftCode: cgStatus.activeLog!.shiftCode,
+                                    logId: cgStatus.activeLog!.id,
+                                  },
+                                })
+                              }
+                              className="min-h-[48px] px-3 py-2.5 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Camera className="w-4 h-4 shrink-0" />
+                              <span>ถ่ายรูปออกงาน</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const syncRes = await onClockOut(cgStatus.activeLog!.id, {
+                                  method: 'pin',
+                                });
+                                setLastSheetSyncResult(syncRes ?? null);
+                                setLastCompletedBanner(`${cg.nickname} บันทึกออกงานเรียบร้อยแล้ว`);
+                                setSubView({ kind: 'main' });
+                              }}
+                              className="min-h-[48px] px-3 py-2.5 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <LogOut className="w-4 h-4 shrink-0" />
+                              <span>กดส่งออกงาน</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-xs font-semibold text-[#B45309] bg-white rounded-xl px-3 py-2 border border-[#FDE68A] tabular-nums">
+                            ยังไม่ครบ 8 ชั่วโมง · ออกงานได้เวลา {cgStatus.unlockClockOutTimeLabel} น.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="space-y-1.5">
+                          <span className="text-xs font-display font-bold text-[#4A2511]">
+                            เลือกกะทำงาน:
+                          </span>
+                          <div className="grid grid-cols-4 gap-2">
+                            {SHIFT_CODES_ORDER.map((code) => (
+                              <button
+                                key={code}
+                                type="button"
+                                onClick={() =>
+                                  setSubView({ ...subView, shiftCode: code })
+                                }
+                                className={`min-h-[42px] px-2 py-1.5 rounded-xl text-xs font-display font-bold border transition-colors cursor-pointer ${
+                                  chosenShift === code
+                                    ? 'bg-[#4A2511] text-white border-[#4A2511]'
+                                    : 'bg-[#FFFBEB] text-[#7C4D33] border-[#FDE68A] hover:bg-[#FEF3C7]'
+                                }`}
+                              >
+                                กะ {code}
+                                {cgStatus?.scheduledShift === code ? ' *' : ''}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="text-xs text-[#7C4D33] tabular-nums">
+                            {chosenShiftDef.label}: {chosenShiftDef.timeRange}
+                            {isSwap ? ' (แลกกะ / เข้าแทน)' : ' (ตรงตามตาราง)'}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSubView({
+                                kind: 'camera_capture',
+                                action: {
+                                  type: 'clock_in',
+                                  mode: 'camera',
+                                  caregiver: cg,
+                                  shiftCode: chosenShift,
+                                  isSwapShift: isSwap,
+                                  targetDateKey: subView.chosenDateKey,
+                                },
+                              })
+                            }
+                            className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Camera className="w-4 h-4 shrink-0" />
+                            <span>ถ่ายรูปเข้างาน</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const syncRes = await onClockIn(cg, chosenShift, isSwap, {
+                                method: 'pin',
+                                targetDateKey: subView.chosenDateKey,
+                              });
+                              setLastSheetSyncResult(syncRes ?? null);
+                              const clockOutAtText = formatTimeFromMs(
+                                getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
+                              );
+                              setLastCompletedBanner(
+                                `${cg.nickname} เข้างาน${chosenShiftDef.label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
+                              );
+                              setSubView({ kind: 'main' });
+                            }}
+                            className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Send className="w-4 h-4 shrink-0" />
+                            <span>กดส่งเข้างานเลย</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
         {/* SUB-VIEW 1: Mandatory PIN Verification */}
         {subView.kind === 'pin_verify' && (
           <div className="p-5 @tablet:p-7 overflow-y-auto">
@@ -513,57 +891,82 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           </div>
         )}
 
-        {/* SUB-VIEW 2: Cute barnhem Camera Capture for Caregiver */}
-        {subView.kind === 'camera_capture' && (
-          <div className="p-4 @tablet:p-6 overflow-y-auto">
-            <CameraCheckInView
-              member={buildCaregiverAdapterMember(subView.action.caregiver)}
-              action={buildCaregiverAdapterAction(subView.action)}
-              watermarkText={settings.cameraWatermarkText}
-              frameStyle={settings.cameraFrameStyle}
-              internetTimeOffsetMs={internetTimeOffsetMs}
-              internetTimeSynced={internetTimeSynced}
-              lineNotifyEnabled={false}
-              isSubmitting={isSubmittingCamera}
-              customAvatarEmoji={subView.action.caregiver.emoji}
-              customBadgeSubtitle={`พี่เลี้ยงบ้านน้องหมี · ${
-                subView.action.shiftCode
-                  ? CAREGIVER_SHIFTS[subView.action.shiftCode].label
-                  : 'ลงเวลาทำงาน'
-              }`}
-              confirmButtonLabel={
-                subView.action.type === 'clock_out'
-                  ? 'ยืนยันภาพออกงาน'
-                  : 'ยืนยันภาพเข้างาน'
-              }
-              switchToPinLabel="บันทึกแบบไม่ใช้รูปถ่ายแทน"
-              clockOutAfterHours={
-                subView.action.type === 'clock_in' ? CAREGIVER_SHIFT_DURATION_HOURS : undefined
-              }
-              onConfirmPhoto={(dataUrl, timeText, clockOutText) =>
-                void handleConfirmCameraPhoto(dataUrl, timeText, clockOutText)
-              }
-              onSwitchToPin={() => {
-                const act = subView.action;
-                if (act.type === 'clock_in' && act.shiftCode) {
-                  void onClockIn(act.caregiver, act.shiftCode, Boolean(act.isSwapShift), {
-                    method: 'pin',
-                  });
-                  const clockOutAtText = formatTimeFromMs(
-                    getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
-                  );
-                  setLastCompletedBanner(
-                    `${act.caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[act.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
-                  );
-                } else if (act.type === 'clock_out' && act.logId) {
-                  void onClockOut(act.logId, { method: 'pin' });
-                  setLastCompletedBanner(`${act.caregiver.nickname} บันทึกออกงานสำเร็จ`);
+        {/* SUB-VIEW 2: Cute barnhem Camera Capture for Caregiver (Clock-In & Clock-Out) */}
+        {subView.kind === 'camera_capture' && (() => {
+          const activeStatusForClockOut =
+            subView.action.type === 'clock_out'
+              ? summary.statuses.find((s) => s.caregiver.id === subView.action.caregiver.id)
+              : undefined;
+          const clockOutSecondaryStamp =
+            subView.action.type === 'clock_out' && activeStatusForClockOut?.activeLog
+              ? `⏱️ เข้างาน ${activeStatusForClockOut.activeLog.clockInTime} น. · รวม ${formatDurationThai(
+                  activeStatusForClockOut.elapsedMs
+                )}`
+              : undefined;
+
+          return (
+            <div className="p-4 @tablet:p-6 overflow-y-auto">
+              <CameraCheckInView
+                member={buildCaregiverAdapterMember(subView.action.caregiver)}
+                action={buildCaregiverAdapterAction(subView.action)}
+                watermarkText={settings.cameraWatermarkText}
+                frameStyle={settings.cameraFrameStyle}
+                internetTimeOffsetMs={internetTimeOffsetMs}
+                internetTimeSynced={internetTimeSynced}
+                lineNotifyEnabled={false}
+                isSubmitting={isSubmittingCamera}
+                customAvatarEmoji={subView.action.caregiver.emoji}
+                customBadgeSubtitle={`พี่เลี้ยงบ้านน้องหมี · ${
+                  subView.action.shiftCode
+                    ? CAREGIVER_SHIFTS[subView.action.shiftCode].label
+                    : 'ลงเวลาทำงาน'
+                }`}
+                confirmButtonLabel={
+                  subView.action.type === 'clock_out'
+                    ? 'ยืนยันภาพออกงาน'
+                    : 'ยืนยันภาพเข้างาน'
                 }
-                setSubView({ kind: 'main' });
-              }}
-            />
-          </div>
-        )}
+                switchToPinLabel="บันทึกแบบไม่ใช้รูปถ่ายแทน"
+                clockOutAfterHours={
+                  subView.action.type === 'clock_in' ? CAREGIVER_SHIFT_DURATION_HOURS : undefined
+                }
+                photoTimePrefix={subView.action.type === 'clock_out' ? 'ออกงาน' : 'เข้างาน'}
+                secondaryStampLine={clockOutSecondaryStamp}
+                onConfirmPhoto={(dataUrl, timeText, clockOutText) =>
+                  void handleConfirmCameraPhoto(dataUrl, timeText, clockOutText)
+                }
+                onSwitchToPin={() => {
+                  const act = subView.action;
+                  void (async () => {
+                    if (act.type === 'clock_in' && act.shiftCode) {
+                      const syncRes = await onClockIn(
+                        act.caregiver,
+                        act.shiftCode,
+                        Boolean(act.isSwapShift),
+                        {
+                          method: 'pin',
+                          targetDateKey: act.targetDateKey,
+                        }
+                      );
+                      setLastSheetSyncResult(syncRes ?? null);
+                      const clockOutAtText = formatTimeFromMs(
+                        getEffectiveTimestampMs(clock) + CAREGIVER_SHIFT_DURATION_MS
+                      );
+                      setLastCompletedBanner(
+                        `${act.caregiver.nickname} เข้างาน${CAREGIVER_SHIFTS[act.shiftCode].label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
+                      );
+                    } else if (act.type === 'clock_out' && act.logId) {
+                      const syncRes = await onClockOut(act.logId, { method: 'pin' });
+                      setLastSheetSyncResult(syncRes ?? null);
+                      setLastCompletedBanner(`${act.caregiver.nickname} บันทึกออกงานสำเร็จ`);
+                    }
+                    setSubView({ kind: 'main' });
+                  })();
+                }}
+              />
+            </div>
+          );
+        })()}
 
         {/* SUB-VIEW 3: Caregiver Self-Service Change PIN */}
         {subView.kind === 'change_pin' && (
@@ -679,47 +1082,71 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           </div>
         )}
 
-        {/* MAIN VIEW (3 Tabs: เข้างาน/ออกงาน | ตารางเวรพี่เลี้ยง | ประวัติบันทึกเวลา) */}
+        {/* MAIN VIEW (6 Tabs: ปฏิทินเข้า–ออกงาน | แจ้งลาล่วงหน้า | ลางานด่วน | ตารางเวร | ประวัติเวลา | แอดมิน) */}
         {subView.kind === 'main' && (
           <>
-            {/* Segmented Navigation Tabs — 3rd Tab placed right next to ตารางเวรพี่เลี้ยง as requested */}
-            <div className="px-4 @tablet:px-6 pt-3 pb-2 bg-white border-b border-[#FEF3C7] flex items-center justify-between gap-2.5 flex-wrap">
-              <div className="flex items-center gap-1 p-1 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl w-full @tablet:w-auto overflow-x-auto">
+            {/* Segmented Navigation Tabs */}
+            <div className="px-4 @tablet:px-6 pt-3 pb-2 bg-white border-b border-[#FEF3C7] flex flex-col gap-2">
+              <div className="flex items-center gap-1 p-1 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl w-full overflow-x-auto">
                 <button
                   type="button"
                   onClick={() => setActiveTab('attendance')}
-                  className={`flex-1 @tablet:flex-initial min-h-[40px] px-3 @tablet:px-4 py-1.5 rounded-xl font-display font-semibold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === 'attendance'
                       ? 'bg-[#4A2511] text-white'
                       : 'text-[#7C4D33] hover:text-[#4A2511]'
                   }`}
                 >
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span>เข้างาน / ออกงาน</span>
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>ปฏิทินเข้า–ออกงาน</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('leave_advance')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === 'leave_advance'
+                      ? 'bg-[#D97706] text-white'
+                      : 'text-[#92400E] hover:bg-[#FEF3C7]'
+                  }`}
+                >
+                  <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>แจ้งลาล่วงหน้า (30 วัน)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('leave_urgent')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === 'leave_urgent'
+                      ? 'bg-[#DB2777] text-white'
+                      : 'text-[#9D174D] hover:bg-[#FCE7F3]'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                  <span>ลางานด่วน (10 วิ)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('schedule')}
-                  className={`flex-1 @tablet:flex-initial min-h-[40px] px-3 @tablet:px-4 py-1.5 rounded-xl font-display font-semibold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === 'schedule'
                       ? 'bg-[#4A2511] text-white'
                       : 'text-[#7C4D33] hover:text-[#4A2511]'
                   }`}
                 >
-                  <CalendarDays className="w-4 h-4 shrink-0" />
-                  <span>ตารางเวรพี่เลี้ยง</span>
+                  <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                  <span>ตารางเวร</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('history')}
-                  className={`flex-1 @tablet:flex-initial min-h-[40px] px-3 @tablet:px-4 py-1.5 rounded-xl font-display font-semibold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === 'history'
                       ? 'bg-[#4A2511] text-white'
                       : 'text-[#7C4D33] hover:text-[#4A2511]'
                   }`}
                 >
-                  <History className="w-4 h-4 shrink-0" />
-                  <span>ประวัติบันทึกเวลา</span>
+                  <History className="w-3.5 h-3.5 shrink-0" />
+                  <span>ประวัติเวลา</span>
                   {caregiverLogs.length > 0 && (
                     <span
                       className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
@@ -732,17 +1159,63 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                     </span>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('action_perms')}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === 'action_perms'
+                      ? 'bg-[#DB2777] text-white'
+                      : 'text-[#9D174D] hover:bg-[#FCE7F3]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>สิทธิ์ปุ่มคำสั่ง</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('admin_clear');
+                    setConfirmDeleteLogId(null);
+                    setConfirmBulkClearMode(null);
+                  }}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === 'admin_clear'
+                      ? 'bg-[#BE123C] text-white'
+                      : 'text-[#9F1239] hover:text-[#881337] hover:bg-[#FFF1F2]'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>แอดมิน (อนุมัติ/เคลียร์)</span>
+                  {pendingLeaveCount > 0 && (
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md font-bold ${
+                        activeTab === 'admin_clear'
+                          ? 'bg-white text-[#BE123C]'
+                          : 'bg-[#F97316] text-white'
+                      }`}
+                    >
+                      {pendingLeaveCount}
+                    </span>
+                  )}
+                </button>
               </div>
 
-              <div className="text-xs text-[#7C4D33] tabular-nums">
-                กำลังเข้างาน:{' '}
-                <strong className="text-[#0F766E] font-bold">
-                  {summary.onDutyList.length} คน
-                </strong>
-                {summary.readyToClockOutList.length > 0 && (
-                  <span className="text-[#047857] font-semibold">
-                    {' '}
-                    · ครบ 8 ชม. แล้ว {summary.readyToClockOutList.length} คน
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C4D33] tabular-nums">
+                <div>
+                  กำลังเข้างาน:{' '}
+                  <strong className="text-[#0F766E] font-bold">
+                    {summary.onDutyList.length} คน
+                  </strong>
+                  {summary.readyToClockOutList.length > 0 && (
+                    <span className="text-[#047857] font-semibold">
+                      {' '}
+                      · ครบ 8 ชม. แล้ว {summary.readyToClockOutList.length} คน
+                    </span>
+                  )}
+                </div>
+                {pendingLeaveCount > 0 && (
+                  <span className="text-[#C2410C] font-semibold">
+                    มีใบลารออนุมัติ {pendingLeaveCount} รายการ
                   </span>
                 )}
               </div>
@@ -750,45 +1223,152 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
 
             {/* Body */}
             <div className="p-4 @tablet:p-6 overflow-y-auto space-y-4">
-              {/* Post-action Quick Google Sheet Sync Banner */}
+              {/* Post-action Quick Google Sheet Sync Banner (reflects real Sheet & photo upload result) */}
               {lastCompletedBanner && (
-                <div className="rounded-2xl bg-[#F0FDF4] border-2 border-[#86EFAC] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 text-xs @tablet:text-sm font-semibold text-[#14532D]">
-                    <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                    <span>{lastCompletedBanner}</span>
+                <div
+                  className={`rounded-2xl border-2 px-4 py-3 space-y-2 ${
+                    lastSheetSyncResult?.sheetAttempted && !lastSheetSyncResult.sheetOk
+                      ? 'bg-[#FFF1F2] border-[#FDA4AF]'
+                      : lastSheetSyncResult?.needsScriptUpdateForPhotos
+                      ? 'bg-[#FFFBEB] border-[#FCD34D]'
+                      : 'bg-[#F0FDF4] border-[#86EFAC]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 text-xs @tablet:text-sm font-semibold text-[#14532D]">
+                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                      <span>{lastCompletedBanner}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasZeroLoginWebhook ? (
+                        lastSheetSyncResult?.sheetAttempted ? (
+                          lastSheetSyncResult.sheetOk && !lastSheetSyncResult.needsScriptUpdateForPhotos ? (
+                            <span className="min-h-[34px] px-3 rounded-xl bg-white border border-[#86EFAC] text-[#15803D] font-display font-semibold text-xs inline-flex items-center gap-1.5">
+                              <FileSpreadsheet className="w-3.5 h-3.5" />
+                              <span>
+                                {lastSheetSyncResult.photosSaved > 0
+                                  ? 'ส่งเข้า Google Sheet พร้อมภาพแล้ว'
+                                  : 'ส่งเข้า Google Sheet อัตโนมัติแล้ว'}
+                              </span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onRequestSyncCaregivers(true)}
+                              className="min-h-[34px] px-3 rounded-xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <FileSpreadsheet className="w-3.5 h-3.5" />
+                              <span>ส่งเข้า Google Sheet ใหม่</span>
+                            </button>
+                          )
+                        ) : (
+                          <span className="min-h-[34px] px-3 rounded-xl bg-white border border-[#86EFAC] text-[#15803D] font-display font-semibold text-xs inline-flex items-center gap-1.5">
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>ซิงก์เข้า Google Sheet แล้ว</span>
+                          </span>
+                        )
+                      ) : (
+                        isGoogleConnected && settings.googleSheetId && (
+                          <button
+                            type="button"
+                            onClick={() => onRequestSyncCaregivers(true)}
+                            className="min-h-[34px] px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>ส่งลง Google Sheet</span>
+                          </button>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('history')}
+                        className="min-h-[34px] px-2.5 rounded-xl bg-white border border-[#BBF7D0] text-[#15803D] text-xs font-semibold cursor-pointer"
+                      >
+                        ดูประวัติ
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {hasZeroLoginWebhook ? (
-                      <span className="min-h-[34px] px-3 rounded-xl bg-white border border-[#86EFAC] text-[#15803D] font-display font-semibold text-xs inline-flex items-center gap-1.5">
-                        <FileSpreadsheet className="w-3.5 h-3.5" />
-                        <span>ส่งเข้า Google Sheet อัตโนมัติแล้ว</span>
-                      </span>
-                    ) : (
-                      isGoogleConnected && settings.googleSheetId && (
-                        <button
-                          type="button"
-                          onClick={() => onRequestSyncCaregivers(true)}
-                          className="min-h-[34px] px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5" />
-                          <span>ส่งลง Google Sheet</span>
-                        </button>
-                      )
+                  {lastSheetSyncResult?.sheetAttempted &&
+                    (!lastSheetSyncResult.sheetOk ||
+                      lastSheetSyncResult.needsScriptUpdateForPhotos) &&
+                    lastSheetSyncResult.sheetMessage && (
+                      <p
+                        className={`text-xs font-medium leading-relaxed ${
+                          !lastSheetSyncResult.sheetOk ? 'text-[#BE123C]' : 'text-[#92400E]'
+                        }`}
+                      >
+                        {lastSheetSyncResult.sheetMessage}
+                      </p>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('history')}
-                      className="min-h-[34px] px-2.5 rounded-xl bg-white border border-[#BBF7D0] text-[#15803D] text-xs font-semibold cursor-pointer"
-                    >
-                      ดูประวัติ
-                    </button>
-                  </div>
                 </div>
               )}
 
-              {/* ================= TAB 1: CLOCK IN / CLOCK OUT ================= */}
+              {/* ================= TAB 1: BEAR CALENDAR + CLOCK IN / CLOCK OUT ================= */}
               {activeTab === 'attendance' && (
                 <>
+                  {/* Cute Bear Calendar: Tap work date -> Enter PIN -> Photo or Quick Submit */}
+                  <BearCaregiverCalendar
+                    todayDateKey={clock.dateKey}
+                    mode="attendance"
+                    selectedDateKey={selectedAttendanceDate}
+                    onSelectDate={(dateKey) => setSelectedAttendanceDate(dateKey)}
+                    caregiverLogs={caregiverLogs}
+                    caregiverLeaves={caregiverLeaves}
+                    headerTitle="ปฏิทินน้องหมี · ลงเวลาเข้า–ออกงานพี่เลี้ยง"
+                    headerSubtitle="แตะวันที่เข้างาน แล้วกดใส่รหัสผ่าน (PIN) เพื่อถ่ายรูปเข้างาน หรือเลือกชื่อพี่เลี้ยงด้านล่าง"
+                  />
+
+                  {/* Selected Date Quick Action Bar */}
+                  <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FCD34D] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-display font-bold text-sm text-[#4A2511]">
+                        วันที่เลือก: {formatThaiShortDate(selectedAttendanceDate)}
+                        {selectedAttendanceDate === clock.dateKey && (
+                          <span className="ml-1.5 text-xs text-[#DB2777]">(วันนี้)</span>
+                        )}
+                      </div>
+                      {leavesOnSelectedDate.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {leavesOnSelectedDate.map((lv) => {
+                            const meta = getLeaveStatusMeta(lv.status);
+                            return (
+                              <span
+                                key={lv.id}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${meta.badgeClass}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${meta.dotColor}`} />
+                                {lv.caregiverNickname}: {getLeaveTypeLabel(lv.leaveType)}
+                                {lv.replacementCaregiverName && ` (คนแทนกะ: ${lv.replacementCaregiverName})`}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#7C4D33]">
+                          กดใส่รหัส PIN 4 หลักเพื่อไปหน้าถ่ายรูปเข้างานทันที หรือเลือกชื่อพี่เลี้ยงด้านล่าง
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinValue('');
+                        setPinError('');
+                        setSubView({
+                          kind: 'quick_pin_identify',
+                          chosenDateKey: selectedAttendanceDate,
+                          identifiedCaregiver: null,
+                          shiftCode: 'B',
+                        });
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#DB2777] hover:bg-[#BE185D] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center gap-2 cursor-pointer shrink-0 shadow-xs"
+                    >
+                      <KeyRound className="w-4 h-4 shrink-0" />
+                      <span>ใส่รหัสผ่าน (PIN) เข้างาน</span>
+                    </button>
+                  </div>
+
                   {summary.daySchedule.adjustmentNote && (
                     <div className="rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] px-4 py-3 text-xs @tablet:text-sm text-[#92400E] flex items-start gap-2.5">
                       <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
@@ -796,16 +1376,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                     </div>
                   )}
 
-                  {/* 15-Min Pre-Open, Mandatory PIN, Camera & 8-Hour Rule Banner */}
-                  <div className="rounded-2xl bg-[#FDF2F8]/70 border border-[#FCE7F3] px-4 py-2.5 text-xs text-[#7C4D33] leading-relaxed">
-                    <strong className="text-[#4A2511]">ระบบเข้า–ออกงานพี่เลี้ยง:</strong>{' '}
-                    กดเข้างานได้ก่อนเวลาเข้ากะ <strong>{CAREGIVER_PRE_OPEN_MINUTES} นาที</strong>{' '}
-                    โดยใส่รหัส PIN ยืนยันทุกครั้ง (เลือกแบบกดยืนยัน หรือถ่ายภาพกรอบ{' '}
-                    <strong className="text-[#DB2777]">
-                      {settings.cameraWatermarkText || 'barnhem'}
-                    </strong>{' '}
-                    ส่งเข้า LINE / Google Sheet) และเมื่อครบ <strong>8 ชั่วโมง</strong>{' '}
-                    ปุ่มกดออกงานจะขึ้นอัตโนมัติ
+                  {/* Quick Name Picker Label */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C4D33]">
+                    <span className="font-display font-bold text-[#4A2511]">
+                      หรือเลือกชื่อพี่เลี้ยงแล้วกดส่ง / ถ่ายรูปเข้างาน (เปิดก่อนเข้ากะ {CAREGIVER_PRE_OPEN_MINUTES} นาที · ครบ 8 ชม. ออกงานได้)
+                    </span>
                   </div>
 
                   {/* Caregiver Cards Grid */}
@@ -1077,6 +1652,28 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                     })}
                   </div>
                 </>
+              )}
+
+              {/* ================= TAB 2: ADVANCE LEAVE FORM (30-DAY QUOTA) ================= */}
+              {activeTab === 'leave_advance' && (
+                <CaregiverAdvanceLeaveForm
+                  caregivers={caregivers}
+                  caregiverLeaves={caregiverLeaves}
+                  clock={clock}
+                  onSubmitLeave={onAddCaregiverLeave}
+                  onUpdateLeave={onUpdateCaregiverLeave}
+                  onDeleteLeave={onDeleteCaregiverLeave}
+                />
+              )}
+
+              {/* ================= TAB 3: URGENT / SUDDEN LEAVE FORM (10 SECONDS) ================= */}
+              {activeTab === 'leave_urgent' && (
+                <CaregiverUrgentLeaveForm
+                  caregivers={caregivers}
+                  clock={clock}
+                  settings={settings}
+                  onSubmitLeave={onAddCaregiverLeave}
+                />
               )}
 
               {/* ================= TAB 2: WEEKLY CAREGIVER SCHEDULE ================= */}
@@ -1428,10 +2025,406 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   )}
                 </div>
               )}
+
+              {/* ================= TAB 6: ADMIN (LEAVE APPROVALS + CLEAR LOGS) ================= */}
+              {activeTab === 'admin_clear' && (
+                <div className="space-y-4">
+                  {!adminClearUnlocked ? (
+                    <div className="max-w-sm mx-auto rounded-3xl bg-[#FFF1F2]/70 border-2 border-[#FECDD3] p-5 @tablet:p-6 space-y-4 text-center">
+                      <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FFE4E6] border border-[#FDA4AF] flex items-center justify-center">
+                        <Lock className="w-6 h-6 text-[#BE123C]" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511]">
+                          ศูนย์ควบคุมแอดมิน (อนุมัติวันลา &amp; เคลียร์ข้อมูล)
+                        </h3>
+                        <p className="text-xs text-[#7C4D33] leading-relaxed">
+                          สำหรับอนุมัติใบลา จัดคนเข้าเวรแทน บันทึกวันลาโดยตรง ดูสถิติประจำเดือน
+                          และยกเลิกเข้างานกรณีกดพลาด กรุณาใส่รหัสผ่านแอดมิน 4 หลักค่ะ
+                        </p>
+                      </div>
+
+                      <PinPad
+                        value={adminClearPin}
+                        onChange={handleAdminClearPinChange}
+                        errorMessage={adminClearPinError}
+                        shakeKey={adminClearShakeKey}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      {/* Admin Unlocked Header Banner + Sub-section Toggle */}
+                      <div className="rounded-2xl bg-[#FFF1F2] border-2 border-[#FDA4AF] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2 text-xs @tablet:text-sm font-semibold text-[#881337]">
+                          <ShieldCheck className="w-4 h-4 text-[#BE123C] shrink-0" />
+                          <span>
+                            โหมดแอดมินปลดล็อกแล้ว · ซิงก์ข้อมูลทุกเครื่องแบบเรียลไทม์
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminClearUnlocked(false);
+                            setConfirmDeleteLogId(null);
+                            setConfirmBulkClearMode(null);
+                          }}
+                          className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FFE4E6] border border-[#FDA4AF] text-[#9F1239] text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>ล็อกหน้านี้</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAdminSubSection('leaves')}
+                          className={`min-h-[42px] px-3 py-2 rounded-2xl text-xs font-display font-bold border-2 transition-colors cursor-pointer ${
+                            adminSubSection === 'leaves'
+                              ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                              : 'bg-white border-[#BFDBFE] text-[#1D4ED8]'
+                          }`}
+                        >
+                          อนุมัติวันลา / สถิติ ({pendingLeaveCount} รอ)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdminSubSection('clear_logs')}
+                          className={`min-h-[42px] px-3 py-2 rounded-2xl text-xs font-display font-bold border-2 transition-colors cursor-pointer ${
+                            adminSubSection === 'clear_logs'
+                              ? 'bg-[#BE123C] border-[#BE123C] text-white'
+                              : 'bg-white border-[#FECDD3] text-[#BE123C]'
+                          }`}
+                        >
+                          เคลียร์เข้า–ออกงาน (กดพลาด)
+                        </button>
+                      </div>
+
+                      {adminSubSection === 'leaves' && (
+                        <AdminCaregiverLeaveSection
+                          caregivers={caregivers}
+                          caregiverLeaves={caregiverLeaves}
+                          clock={clock}
+                          settings={settings}
+                          onAddLeave={onAddCaregiverLeave}
+                          onUpdateLeave={onUpdateCaregiverLeave}
+                          onDeleteLeave={onDeleteCaregiverLeave}
+                        />
+                      )}
+
+                      {adminSubSection === 'clear_logs' && (
+                        <>
+
+                      {/* Section A: Currently On-Duty Caregivers (Cancel Accidental Clock-In) */}
+                      <div className="rounded-2xl bg-white border-2 border-[#FECDD3] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-display font-bold text-sm @tablet:text-base text-[#4A2511]">
+                              กำลังเข้างานอยู่ตอนนี้ ({summary.onDutyList.length} คน)
+                            </h3>
+                            <p className="text-xs text-[#7C4D33]">
+                              หากพี่เลี้ยงกดเข้างานผิดกะหรือไม่ได้ตั้งใจกด กดปุ่มยกเลิกด้านล่างเพื่อลบออกและคืนสถานะทันที
+                            </p>
+                          </div>
+                        </div>
+
+                        {summary.onDutyList.length === 0 ? (
+                          <p className="text-xs text-[#7C4D33] bg-[#FFFBEB]/60 border border-[#FEF3C7] rounded-xl px-3.5 py-3">
+                            ขณะนี้ไม่มีพี่เลี้ยงที่กำลังเข้างานค้างอยู่
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
+                            {summary.onDutyList.map((st) => {
+                              const activeLog = st.activeLog!;
+                              const shiftDef = CAREGIVER_SHIFTS[activeLog.shiftCode];
+                              const isConfirming = confirmDeleteLogId === activeLog.id;
+                              return (
+                                <div
+                                  key={activeLog.id}
+                                  className="rounded-2xl bg-[#F0FDFA] border border-[#5EEAD4] p-3.5 flex flex-col justify-between gap-2.5"
+                                >
+                                  <div className="space-y-1">
+                                    <div className="font-display font-bold text-sm text-[#4A2511] flex items-center gap-1.5">
+                                      <span>{st.caregiver.emoji}</span>
+                                      <span>{st.caregiver.nickname}</span>
+                                      <span className="text-xs font-normal text-[#0F766E]">
+                                        ({shiftDef.label} · {shiftDef.timeRange})
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-[#5C321A] tabular-nums">
+                                      กดเข้างานเมื่อ {activeLog.clockInTime} น. ({activeLog.dateKey}) · ผ่านไป{' '}
+                                      {formatDurationThai(st.elapsedMs)}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-[#CCFBF1]">
+                                    {isConfirming ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onDeleteCaregiverLog(activeLog.id);
+                                            setConfirmDeleteLogId(null);
+                                          }}
+                                          className="min-h-[36px] px-3 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
+                                        >
+                                          ยืนยันลบเข้างานนี้
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteLogId(null)}
+                                          className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                                        >
+                                          ไม่ลบ
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteLogId(activeLog.id)}
+                                        className="min-h-[36px] px-3 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FDA4AF] text-[#BE123C] text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>ยกเลิกเข้างาน (ลบออก)</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section B: Quick Bulk Clear Controls */}
+                      <div className="rounded-2xl bg-[#FFFBEB]/80 border border-[#FDE68A] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-display font-bold text-sm text-[#4A2511]">
+                              เคลียร์ข้อมูลแบบรวดเร็ว
+                            </h3>
+                            <p className="text-[11px] text-[#7C4D33]">
+                              เลือกเคลียร์เฉพาะสถานะที่กำลังเข้างาน เคลียร์ข้อมูลวันนี้ หรือล้างประวัติพี่เลี้ยงทั้งหมด
+                            </p>
+                          </div>
+                        </div>
+
+                        {confirmBulkClearMode ? (
+                          <div className="rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] p-3 flex flex-wrap items-center justify-between gap-2.5">
+                            <span className="text-xs font-semibold text-[#881337]">
+                              ยืนยันการ
+                              {confirmBulkClearMode === 'on_duty'
+                                ? `ล้างรายการที่กำลังเข้างานอยู่ทั้งหมด (${summary.onDutyList.length} รายการ)`
+                                : confirmBulkClearMode === 'today'
+                                ? `ล้างประวัติพี่เลี้ยงวันนี้ทั้งหมด (${todayCaregiverLogsCount} รายการ)`
+                                : `ล้างประวัติพี่เลี้ยงทั้งหมด (${caregiverLogs.length} รายการ)`}
+                              ใช่ไหมคะ?
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearCaregiverLogs(confirmBulkClearMode);
+                                  setConfirmBulkClearMode(null);
+                                }}
+                                className="min-h-[36px] px-3.5 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
+                              >
+                                ยืนยันลบเลย
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmBulkClearMode(null)}
+                                className="min-h-[36px] px-3 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={summary.onDutyList.length === 0}
+                              onClick={() => setConfirmBulkClearMode('on_duty')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FDA4AF] text-[#BE123C] text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>ล้างเฉพาะที่กำลังเข้างาน ({summary.onDutyList.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={todayCaregiverLogsCount === 0}
+                              onClick={() => setConfirmBulkClearMode('today')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-[#FEF3C7] disabled:opacity-40 border border-[#FCD34D] text-[#92400E] text-xs font-display font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              ล้างข้อมูลวันนี้ ({todayCaregiverLogsCount})
+                            </button>
+                            <button
+                              type="button"
+                              disabled={caregiverLogs.length === 0}
+                              onClick={() => setConfirmBulkClearMode('all')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FB7185] text-[#9F1239] text-xs font-display font-semibold cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              ล้างประวัติทั้งหมด ({caregiverLogs.length})
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section C: Delete Individual Caregiver Logs */}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-display font-bold text-sm text-[#4A2511]">
+                            เลือกลบประวัติการลงเวลารายรายการ ({filteredClearLogs.length} รายการ)
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setClearCaregiverFilter('all')}
+                              className={`min-h-[32px] px-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                                clearCaregiverFilter === 'all'
+                                  ? 'bg-[#4A2511] text-white'
+                                  : 'bg-[#FFFBEB] border border-[#FDE68A] text-[#7C4D33]'
+                              }`}
+                            >
+                              ทุกคน ({caregiverLogs.length})
+                            </button>
+                            {caregivers.map((cg) => (
+                              <button
+                                key={cg.id}
+                                type="button"
+                                onClick={() => setClearCaregiverFilter(cg.id)}
+                                className={`min-h-[32px] px-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                                  clearCaregiverFilter === cg.id
+                                    ? 'bg-[#4A2511] text-white'
+                                    : 'bg-[#FFFBEB] border border-[#FDE68A] text-[#7C4D33]'
+                                }`}
+                              >
+                                {cg.emoji} {cg.nickname}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {filteredClearLogs.length === 0 ? (
+                          <div className="rounded-2xl bg-[#FFFBEB]/60 border border-[#FEF3C7] p-5 text-center text-xs text-[#7C4D33]">
+                            ไม่มีประวัติการลงเวลาพี่เลี้ยงในรายการที่เลือก
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {filteredClearLogs.slice(0, 60).map((log) => {
+                              const cgObj = caregivers.find((c) => c.id === log.caregiverId);
+                              const isConfirming = confirmDeleteLogId === log.id;
+                              return (
+                                <div
+                                  key={log.id}
+                                  className="rounded-2xl bg-white border border-[#FCE7F3] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-9 h-9 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-base shrink-0">
+                                      {cgObj?.emoji || '💼'}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                        <span className="font-display font-bold text-[#4A2511]">
+                                          {log.caregiverNickname}
+                                        </span>
+                                        <span className="text-[#B45309] font-semibold">
+                                          {CAREGIVER_SHIFTS[log.shiftCode]?.label || `กะ ${log.shiftCode}`}
+                                        </span>
+                                        <span className="font-mono text-[11px] text-[#7C4D33]">
+                                          {log.dateKey}
+                                        </span>
+                                        {log.status === 'on_duty' ? (
+                                          <span className="px-1.5 py-0.5 rounded-md bg-[#F0FDFA] border border-[#5EEAD4] text-[#0F766E] text-[10px] font-bold">
+                                            กำลังเข้างาน
+                                          </span>
+                                        ) : (
+                                          <span className="px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#6EE7B7] text-[#047857] text-[10px] font-semibold">
+                                            ออกงานแล้ว
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] text-[#5C321A] tabular-nums">
+                                        เข้า {log.clockInTime} น.{' '}
+                                        {log.clockOutTime ? `→ ออก ${log.clockOutTime} น.` : '→ ยังไม่ออกงาน'}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="shrink-0">
+                                    {isConfirming ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onDeleteCaregiverLog(log.id);
+                                            setConfirmDeleteLogId(null);
+                                          }}
+                                          className="min-h-[34px] px-3 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
+                                        >
+                                          ยืนยันลบ
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteLogId(null)}
+                                          className="min-h-[34px] px-2.5 rounded-xl bg-[#FDF2F8] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                                        >
+                                          ยกเลิก
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteLogId(log.id)}
+                                        className="min-h-[34px] px-3 rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FECDD3] text-[#BE123C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>ลบ</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {/* ================= TAB: ACTION BUTTON PERMISSIONS (ALL CAREGIVERS) ================= */}
+              {activeTab === 'action_perms' && (
+                <CaregiverActionPermissionsTab
+                  members={members}
+                  caregivers={caregivers}
+                  permissions={permissions}
+                  customActions={customActions}
+                  adminPin={settings.adminPin}
+                  onUpdatePermission={onUpdatePermission}
+                  onUpdateCustomAction={onUpdateCustomAction}
+                  onDeleteCustomAction={onDeleteCustomAction}
+                  onOpenAddCustomAction={() => setAddActionOpenInHub(true)}
+                />
+              )}
             </div>
           </>
         )}
       </div>
+
+      {/* Add Custom Action Modal triggered from Caregiver Action Permissions Tab (already PIN-unlocked) */}
+      <AddCustomActionModal
+        open={addActionOpenInHub}
+        members={members}
+        caregivers={caregivers}
+        adminPin={settings.adminPin}
+        skipPinCheck
+        onClose={() => setAddActionOpenInHub(false)}
+        onCreateAction={onAddCustomAction}
+      />
 
       {/* Lightbox Modal to inspect Caregiver Camera Photo */}
       {previewPhoto && (

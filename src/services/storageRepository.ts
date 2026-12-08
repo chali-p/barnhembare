@@ -169,6 +169,8 @@ class LocalStorageRoutineRepository implements RoutineRepository {
         faqItems: Array.isArray(parsed.faqItems) ? parsed.faqItems : fallback.faqItems,
         caregivers: hydratedCaregivers,
         caregiverLogs: Array.isArray(parsed.caregiverLogs) ? parsed.caregiverLogs : [],
+        caregiverLeaves: Array.isArray(parsed.caregiverLeaves) ? parsed.caregiverLeaves : [],
+        kidExtraRecords: Array.isArray(parsed.kidExtraRecords) ? parsed.kidExtraRecords : [],
         settings: loadedSettings,
       };
     } catch {

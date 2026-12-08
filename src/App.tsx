@@ -5,63 +5,87 @@ import { ActionCheckInModal, CheckInSubmissionMeta } from './components/ActionCh
 import { ActionPermissionModal } from './components/ActionPermissionModal';
 import { AddCustomActionModal } from './components/AddCustomActionModal';
 import { AdminPanel } from './components/AdminPanel';
-import { AdminPinModal } from './components/AdminPinModal';
+import { AdminAccountRole, AdminPinModal } from './components/AdminPinModal';
 import { BearMascotHero } from './components/BearMascotHero';
 import { BirthdayCakeFollower } from './components/BirthdayCakeFollower';
 import { BirthdayCakeModal } from './components/BirthdayCakeModal';
 import {
   CaregiverAttendanceSubmissionMeta,
+  CaregiverAttendanceSyncResult,
   CaregiverShiftModal,
 } from './components/CaregiverShiftModal';
 import { ChangePinModal } from './components/ChangePinModal';
-import { DevicePreviewMode, DevicePreviewSwitcher } from './components/DevicePreviewSwitcher';
 import { DynamicActionGrid } from './components/DynamicActionGrid';
 import {
   GoogleSheetConfirmModal,
   GoogleSheetConfirmRequest,
 } from './components/GoogleSheetsAuthPanel';
+import {
+  KidExtrasModal,
+  KidExtraSubmissionPayload,
+} from './components/KidExtrasModal';
 import { LaundryScheduleModal } from './components/LaundryScheduleModal';
 import { MockTimeModal } from './components/MockTimeModal';
 import { QuickQaModal } from './components/QuickQaModal';
 import {
+  appendCaregiverLeavesToGoogleSheet,
   appendCaregiverLogsToGoogleSheet,
+  appendKidExtrasToGoogleSheet,
   appendKidLogsToGoogleSheet,
+  appendUnifiedRecordsToGoogleSheet,
+  buildAllUnifiedRows,
   buildSpreadsheetUrl,
   createBaanNongMeeSpreadsheet,
   fetchSharedSheetConfig,
   initGoogleSheetsAuth,
   isValidAppsScriptWebhookUrl,
+  pushCaregiverLeavesViaWebhook,
   pushCaregiverLogsViaWebhook,
+  pushKidExtraRecordViaWebhook,
+  pushKidExtrasBatchViaWebhook,
   pushKidLogsViaWebhook,
+  pushUnifiedMasterViaWebhook,
   saveSharedSheetConfigOnServer,
+  SHEET_TAB_CAREGIVER_LEAVES,
   SHEET_TAB_CAREGIVERS,
+  SHEET_TAB_KID_EXTRAS,
   SHEET_TAB_KIDS,
+  SHEET_TAB_UNIFIED,
   signInWithGoogleSheets,
   signOutGoogleSheets,
   testSharedSheetWebhook,
 } from './services/googleSheetsService';
 import {
+  deleteCaregiverLeaveFromCloud,
   deleteCaregiverLogFromCloud,
+  deleteCaregiverLogsBatchFromCloud,
   deleteCheckInLogFromCloud,
   deleteCustomActionFromCloud,
+  deleteKidExtraRecordFromCloud,
   deleteMemberFromCloud,
   markCaregiverLogSheetSyncedInCloud,
   markCheckInLogSheetSyncedInCloud,
   saveCaregiverClockInToCloud,
   saveCaregiverClockOutToCloud,
+  saveCaregiverLeaveToCloud,
   saveCaregiverToCloud,
   saveCheckInLogToCloud,
   saveCustomActionToCloud,
   saveHouseConfigToCloud,
+  saveKidExtraRecordToCloud,
   saveMemberToCloud,
   savePermissionToCloud,
   subscribeToHouseholdRealtime,
+  updateCaregiverLeaveInCloud,
   updateCheckInLogFinePaidInCloud,
+  updateKidExtraRecordInCloud,
 } from './services/firestoreSyncService';
 import {
   createLogPhotoThumbnail,
+  createSheetPhotoDataUrl,
   fetchInternetTimeOffset,
 } from './services/internetTimeAndLine';
+import { CREATOR_DEFAULT_PIN } from './data/initialData';
 import { routineRepository } from './services/storageRepository';
 import {
   ActionDefinition,
@@ -71,11 +95,14 @@ import {
   AppStateData,
   BirthdayCakeDesign,
   Caregiver,
+  CaregiverLeaveRequest,
+  CaregiverLeaveUpdatePatch,
   CaregiverShiftCode,
   CaregiverShiftLog,
   CheckInLog,
   CustomAction,
   FaqItem,
+  KidExtraRecord,
   Member,
   PhoneStatus,
 } from './types/routine';
@@ -107,11 +134,12 @@ export default function App() {
   const [birthdayModalCakeKey, setBirthdayModalCakeKey] = useState<string | null>(null);
   const [quickQaOpen, setQuickQaOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
+  const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
   const [mockTimeModalOpen, setMockTimeModalOpen] = useState(false);
   const [adminPinOpen, setAdminPinOpen] = useState(false);
+  const [adminAccountRole, setAdminAccountRole] = useState<AdminAccountRole>('admin');
   const [isAdminView, setIsAdminView] = useState(false);
-  const [deviceMode, setDeviceMode] = useState<DevicePreviewMode>('desktop');
 
   // Authoritative Internet Time offset synced from server (/api/time) — independent of personal mobile clock
   const [internetTimeOffsetMs, setInternetTimeOffsetMs] = useState(0);
@@ -263,6 +291,24 @@ export default function App() {
           customActions: cloudActions,
         }));
       },
+      onCaregiverLeaves: (cloudLeaves) => {
+        setState((prev) => ({
+          ...prev,
+          caregiverLeaves: cloudLeaves,
+        }));
+      },
+      onKidExtraRecords: (cloudRecords) => {
+        setState((prev) => {
+          const localThumbMap = new Map(
+            prev.kidExtraRecords.map((r) => [r.id, r.photoDataUrl])
+          );
+          const merged = cloudRecords.map((r) => ({
+            ...r,
+            photoDataUrl: localThumbMap.get(r.id),
+          }));
+          return { ...prev, kidExtraRecords: merged };
+        });
+      },
     });
     return () => unsubscribe();
   }, []);
@@ -307,8 +353,15 @@ export default function App() {
   const clock = useMemo(() => getEffectiveClock(now, state.settings), [now, state.settings]);
 
   const schedule = useMemo(
-    () => getActiveSchedule(clock, state.settings, state.members, state.customActions),
-    [clock, state.settings, state.members, state.customActions]
+    () =>
+      getActiveSchedule(
+        clock,
+        state.settings,
+        state.members,
+        state.customActions,
+        state.permissions
+      ),
+    [clock, state.settings, state.members, state.customActions, state.permissions]
   );
 
   const birthdayCelebrants = useMemo(
@@ -377,6 +430,9 @@ export default function App() {
       const photoThumb = meta?.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
         : undefined;
+      const sheetPhotoDataUrl = meta?.photoDataUrl
+        ? await createSheetPhotoDataUrl(meta.photoDataUrl, 600)
+        : undefined;
 
       const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const newLog: CheckInLog = {
@@ -431,15 +487,26 @@ export default function App() {
         `${member.nickname} บันทึก "${selectedAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
       );
 
-      // Zero-login auto-sync to shared Google Sheet if Apps Script Webhook is configured
+      // Zero-login auto-sync to shared Google Sheet (with crisp photo if captured)
       if (hasZeroLoginWebhook) {
-        void pushKidLogsViaWebhook(state.settings.googleSheetWebhookUrl, [newLog]).then((res) => {
+        void pushKidLogsViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          [newLog],
+          sheetPhotoDataUrl ? { [logId]: sheetPhotoDataUrl } : undefined
+        ).then((res) => {
           if (res.ok) {
             setState((prev) => ({
               ...prev,
               logs: prev.logs.map((l) => (l.id === logId ? { ...l, sheetSynced: true } : l)),
             }));
             void markCheckInLogSheetSyncedInCloud(logId);
+            if (res.needsScriptUpdateForPhotos) {
+              setSheetStatusMessage({ type: 'error', text: res.message });
+              setToastMessage(res.message);
+            }
+          } else {
+            setSheetStatusMessage({ type: 'error', text: res.message });
+            setToastMessage(res.message);
           }
         });
       }
@@ -531,6 +598,15 @@ export default function App() {
     },
     []
   );
+
+  const handleUpdateCustomAction = useCallback((updated: CustomAction) => {
+    setState((prev) => ({
+      ...prev,
+      customActions: prev.customActions.map((ca) => (ca.id === updated.id ? updated : ca)),
+    }));
+    void saveCustomActionToCloud(updated);
+    setToastMessage(`บันทึกการแก้ไขปุ่ม "${updated.label}" เรียบร้อยแล้ว`);
+  }, []);
 
   const handleDeleteCustomAction = useCallback((actionId: ActionId) => {
     setState((prev) => {
@@ -694,12 +770,15 @@ export default function App() {
       shiftCode: CaregiverShiftCode,
       isSwapShift: boolean,
       meta: CaregiverAttendanceSubmissionMeta = { method: 'pin' }
-    ) => {
+    ): Promise<CaregiverAttendanceSyncResult> => {
       const effectiveNowMs = getEffectiveTimestampMs(clock);
       const unlockClockOutMs = effectiveNowMs + CAREGIVER_SHIFT_DURATION_MS;
       const logId = `cglog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const photoThumb = meta.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
+        : undefined;
+      const sheetPhotoDataUrl = meta.photoDataUrl
+        ? await createSheetPhotoDataUrl(meta.photoDataUrl, 600)
         : undefined;
 
       const newLog: CaregiverShiftLog = {
@@ -707,7 +786,7 @@ export default function App() {
         caregiverId: caregiver.id,
         caregiverNickname: caregiver.nickname,
         shiftCode,
-        dateKey: clock.dateKey,
+        dateKey: meta.targetDateKey || clock.dateKey,
         clockInTime: clock.timeString,
         clockInMs: effectiveNowMs,
         unlockClockOutMs,
@@ -753,22 +832,48 @@ export default function App() {
         `${caregiver.nickname} เข้างาน${shiftDef.label} เวลา ${clock.timeString} น. · ปุ่มออกงานจะเปิดเวลา ${formatTimeFromMs(unlockClockOutMs)} น. (ครบ 8 ชม.)`
       );
 
-      // Zero-login auto-sync to shared Google Sheet if Apps Script Webhook is configured
+      // Zero-login auto-sync to shared Google Sheet (with crisp clock-in photo uploaded to Drive)
       if (hasZeroLoginWebhook) {
-        void pushCaregiverLogsViaWebhook(state.settings.googleSheetWebhookUrl, [newLog]).then(
-          (res) => {
-            if (res.ok) {
-              setState((prev) => ({
-                ...prev,
-                caregiverLogs: prev.caregiverLogs.map((l) =>
-                  l.id === logId ? { ...l, sheetSynced: true } : l
-                ),
-              }));
-              void markCaregiverLogSheetSyncedInCloud(logId);
-            }
+        const res = await pushCaregiverLogsViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          [newLog],
+          {
+            mode: 'caregiver_clock_in',
+            fullInPhotoByLogId: sheetPhotoDataUrl ? { [logId]: sheetPhotoDataUrl } : undefined,
           }
         );
+        if (res.ok) {
+          setState((prev) => ({
+            ...prev,
+            caregiverLogs: prev.caregiverLogs.map((l) =>
+              l.id === logId ? { ...l, sheetSynced: true } : l
+            ),
+          }));
+          void markCaregiverLogSheetSyncedInCloud(logId);
+          if (res.needsScriptUpdateForPhotos) {
+            setSheetStatusMessage({ type: 'error', text: res.message });
+            setToastMessage(res.message);
+          }
+        } else {
+          setSheetStatusMessage({ type: 'error', text: res.message });
+          setToastMessage(res.message);
+        }
+        return {
+          sheetAttempted: true,
+          sheetOk: res.ok,
+          photosSaved: res.photosSaved ?? 0,
+          needsScriptUpdateForPhotos: Boolean(res.needsScriptUpdateForPhotos),
+          sheetMessage: res.message,
+        };
       }
+
+      return {
+        sheetAttempted: false,
+        sheetOk: false,
+        photosSaved: 0,
+        needsScriptUpdateForPhotos: false,
+        sheetMessage: '',
+      };
     },
     [
       clock,
@@ -778,15 +883,27 @@ export default function App() {
   );
 
   const handleCaregiverClockOut = useCallback(
-    async (logId: string, meta?: CaregiverAttendanceSubmissionMeta) => {
+    async (
+      logId: string,
+      meta?: CaregiverAttendanceSubmissionMeta
+    ): Promise<CaregiverAttendanceSyncResult> => {
       const effectiveNowMs = getEffectiveTimestampMs(clock);
       const targetLog = state.caregiverLogs.find((l) => l.id === logId);
       const photoThumb = meta?.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
         : undefined;
+      const sheetPhotoDataUrl = meta?.photoDataUrl
+        ? await createSheetPhotoDataUrl(meta.photoDataUrl, 600)
+        : undefined;
       const computedWorkedMin = targetLog
         ? Math.max(0, Math.round((effectiveNowMs - targetLog.clockInMs) / 60000))
         : 480;
+      const nextNote =
+        meta?.method === 'camera'
+          ? targetLog?.note
+            ? `${targetLog.note} · ออกงานด้วยกล้อง`
+            : 'ออกงานพร้อมภาพถ่ายกล้อง barnhem'
+          : targetLog?.note;
 
       setState((prev) => ({
         ...prev,
@@ -799,7 +916,9 @@ export default function App() {
             clockOutMs: effectiveNowMs,
             workedMinutes,
             status: 'completed',
+            verificationMethod: meta?.method === 'camera' ? 'camera' : l.verificationMethod,
             clockOutPhotoDataUrl: photoThumb || l.clockOutPhotoDataUrl,
+            note: nextNote,
             sheetSynced: false,
           };
         }),
@@ -810,12 +929,13 @@ export default function App() {
         clockOutTime: clock.timeString,
         clockOutMs: effectiveNowMs,
         workedMinutes: computedWorkedMin,
+        note: nextNote,
       });
 
       const completedNickname = targetLog?.caregiverNickname || 'พี่เลี้ยง';
       setToastMessage(`${completedNickname} บันทึกออกงานเรียบร้อยแล้ว เวลา ${clock.timeString} น.`);
 
-      // Zero-login auto-sync completed clock-out row to shared Google Sheet
+      // Zero-login auto-sync completed clock-out row (updating existing row + attaching clock-out photo)
       if (hasZeroLoginWebhook && targetLog) {
         const completedRow: CaregiverShiftLog = {
           ...targetLog,
@@ -823,21 +943,50 @@ export default function App() {
           clockOutMs: effectiveNowMs,
           workedMinutes: computedWorkedMin,
           status: 'completed',
+          verificationMethod: meta?.method === 'camera' ? 'camera' : targetLog.verificationMethod,
+          clockOutPhotoDataUrl: photoThumb || targetLog.clockOutPhotoDataUrl,
+          note: nextNote,
         };
-        void pushCaregiverLogsViaWebhook(state.settings.googleSheetWebhookUrl, [completedRow]).then(
-          (res) => {
-            if (res.ok) {
-              setState((prev) => ({
-                ...prev,
-                caregiverLogs: prev.caregiverLogs.map((l) =>
-                  l.id === logId ? { ...l, sheetSynced: true } : l
-                ),
-              }));
-              void markCaregiverLogSheetSyncedInCloud(logId);
-            }
+        const res = await pushCaregiverLogsViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          [completedRow],
+          {
+            mode: 'caregiver_clock_out',
+            fullOutPhotoByLogId: sheetPhotoDataUrl ? { [logId]: sheetPhotoDataUrl } : undefined,
           }
         );
+        if (res.ok) {
+          setState((prev) => ({
+            ...prev,
+            caregiverLogs: prev.caregiverLogs.map((l) =>
+              l.id === logId ? { ...l, sheetSynced: true } : l
+            ),
+          }));
+          void markCaregiverLogSheetSyncedInCloud(logId);
+          if (res.needsScriptUpdateForPhotos) {
+            setSheetStatusMessage({ type: 'error', text: res.message });
+            setToastMessage(res.message);
+          }
+        } else {
+          setSheetStatusMessage({ type: 'error', text: res.message });
+          setToastMessage(res.message);
+        }
+        return {
+          sheetAttempted: true,
+          sheetOk: res.ok,
+          photosSaved: res.photosSaved ?? 0,
+          needsScriptUpdateForPhotos: Boolean(res.needsScriptUpdateForPhotos),
+          sheetMessage: res.message,
+        };
       }
+
+      return {
+        sheetAttempted: false,
+        sheetOk: false,
+        photosSaved: 0,
+        needsScriptUpdateForPhotos: false,
+        sheetMessage: '',
+      };
     },
     [
       clock,
@@ -888,10 +1037,13 @@ export default function App() {
     setToastMessage('ออกจากระบบ Google Sheets แล้ว');
   }, []);
 
+  const activeStaffAdminPin =
+    adminAccountRole === 'creator' ? CREATOR_DEFAULT_PIN : state.settings.adminPin;
+
   const handleSaveSharedWebhook = useCallback(
     async (payload: { webhookUrl: string; sheetViewUrl?: string; sheetTitle?: string }) => {
       setSheetStatusMessage(null);
-      const res = await saveSharedSheetConfigOnServer(state.settings.adminPin, payload);
+      const res = await saveSharedSheetConfigOnServer(activeStaffAdminPin, payload);
       setState((prev) => {
         const nextSettings: AppSettings = {
           ...prev.settings,
@@ -918,34 +1070,36 @@ export default function App() {
       setToastMessage(res.message);
       return false;
     },
-    [state.settings.adminPin]
+    [activeStaffAdminPin]
   );
 
   const handleTestSharedWebhook = useCallback(
     async (webhookUrl?: string) => {
       setSheetStatusMessage(null);
       const res = await testSharedSheetWebhook(
-        state.settings.adminPin,
+        activeStaffAdminPin,
         webhookUrl || state.settings.googleSheetWebhookUrl
       );
       setSheetStatusMessage({ type: res.ok ? 'success' : 'error', text: res.message });
       setToastMessage(res.message);
     },
-    [state.settings.adminPin, state.settings.googleSheetWebhookUrl]
+    [activeStaffAdminPin, state.settings.googleSheetWebhookUrl]
   );
 
   const handleRequestCreateSheet = useCallback(
     (customTitle?: string) => {
-      const title = (customTitle || 'บ้านน้องหมี — บันทึกเวลาเด็กและพี่เลี้ยง').trim();
+      const title = (customTitle || 'บ้านน้องหมี — รวมทุกรายการเด็กและพี่เลี้ยง').trim();
       setSheetConfirmRequest({
-        title: 'ยืนยันการสร้างไฟล์ Google Sheet',
-        description: `ระบบจะสร้างไฟล์ Google Sheet ใหม่ชื่อ "${title}" ในบัญชี Google ของคุณ พร้อมหัวตารางสำหรับทั้งเด็กและพี่เลี้ยง`,
+        title: 'ยืนยันการสร้างไฟล์ Google Sheet รวมทุกรายการ',
+        description: `ระบบจะสร้างไฟล์ Google Sheet กลาง 1 ไฟล์ชื่อ "${title}" ที่รวบรวมข้อมูลเด็กและพี่เลี้ยงทั้งหมดไว้ในไฟล์เดียวกัน`,
         details: [
-          `แท็บที่ 1: ${SHEET_TAB_KIDS} (สำหรับบันทึกกิจวัตรและเวลาเช็คอินเด็ก)`,
-          `แท็บที่ 2: ${SHEET_TAB_CAREGIVERS} (สำหรับบันทึกเข้า–ออกงาน 8 ชม. ของพี่เลี้ยง)`,
-          'เมื่อสร้างเสร็จ สามารถกดเปิดดูและส่งข้อมูลเพิ่มเติมได้ตลอดเวลา',
+          `แท็บที่ 1 (หน้าหลักรวมทุกอย่าง): ${SHEET_TAB_UNIFIED}`,
+          `แท็บที่ 2: ${SHEET_TAB_KIDS} (เช็คอินกิจวัตรเด็ก)`,
+          `แท็บที่ 3: ${SHEET_TAB_KID_EXTRAS} (เพิ่มเติม 6 หมวด: ป่วย/ของหาย/เบิกซื้อ/ใบเสร็จ/ไซส์/สุขภาพ)`,
+          `แท็บที่ 4: ${SHEET_TAB_CAREGIVERS} (เข้า–ออกงานพี่เลี้ยง)`,
+          `แท็บที่ 5: ${SHEET_TAB_CAREGIVER_LEAVES} (แจ้งลางานพี่เลี้ยง & คนแทนกะ)`,
         ],
-        confirmLabel: 'ยืนยันสร้าง Google Sheet',
+        confirmLabel: 'ยืนยันสร้าง Google Sheet รวม',
         onConfirm: async () => {
           setIsSheetBusy(true);
           setSheetStatusMessage(null);
@@ -962,7 +1116,7 @@ export default function App() {
             }));
             setSheetStatusMessage({
               type: 'success',
-              text: `สร้างไฟล์ "${created.title}" เรียบร้อยแล้ว (พร้อม 2 แท็บ: เด็ก & พี่เลี้ยง)`,
+              text: `สร้างไฟล์ "${created.title}" เรียบร้อยแล้ว (รวม 5 แท็บในไฟล์เดียว: แท็บรวม + เด็ก + เพิ่มเติมเด็ก + เข้า–ออกงาน + แจ้งลางาน)`,
             });
             setToastMessage(`สร้าง Google Sheet "${created.title}" สำเร็จแล้ว!`);
             setSheetConfirmRequest(null);
@@ -1004,10 +1158,10 @@ export default function App() {
               ),
             }));
             setSheetStatusMessage({
-              type: 'success',
-              text: `ส่งบันทึกเช็คอินเด็ก ${res.appended} รายการขึ้น Google Sheet เรียบร้อยแล้ว`,
+              type: res.needsScriptUpdateForPhotos ? 'error' : 'success',
+              text: res.message,
             });
-            setToastMessage(`ส่งบันทึกเด็ก ${res.appended} รายการขึ้น Google Sheet แล้ว`);
+            setToastMessage(res.message);
           } else {
             setSheetStatusMessage({ type: 'error', text: res.message });
             setToastMessage(res.message);
@@ -1095,10 +1249,10 @@ export default function App() {
                 ),
               }));
               setSheetStatusMessage({
-                type: 'success',
-                text: `ส่งบันทึกเวลาพี่เลี้ยง ${res.appended} รายการขึ้น Google Sheet เรียบร้อยแล้ว`,
+                type: res.needsScriptUpdateForPhotos ? 'error' : 'success',
+                text: res.message,
               });
-              setToastMessage(`ส่งบันทึกพี่เลี้ยง ${res.appended} รายการขึ้น Google Sheet แล้ว`);
+              setToastMessage(res.message);
             } else {
               setSheetStatusMessage({ type: 'error', text: res.message });
               setToastMessage(res.message);
@@ -1162,22 +1316,216 @@ export default function App() {
     ]
   );
 
-  const handleRequestSyncBothToSheet = useCallback(() => {
-    const unsyncedKids = [...state.logs.filter((l) => !l.sheetSynced)].reverse();
-    const unsyncedCg = [...state.caregiverLogs.filter((l) => !l.sheetSynced)].reverse();
-    if (unsyncedKids.length === 0 && unsyncedCg.length === 0) {
-      setToastMessage('ข้อมูลทั้งหมดถูกส่งขึ้น Google Sheet ครบแล้ว');
+  const handleRequestSyncKidExtras = useCallback(
+    (onlyUnsynced: boolean) => {
+      const targetRecords = onlyUnsynced
+        ? state.kidExtraRecords.filter((r) => !r.sheetSynced)
+        : state.kidExtraRecords;
+      if (targetRecords.length === 0) {
+        setToastMessage('ไม่มีรายการบันทึกเพิ่มเติมของเด็กที่รอส่งขึ้น Google Sheet');
+        return;
+      }
+      const ordered = [...targetRecords].reverse();
+      const targetIdSet = new Set(ordered.map((r) => r.id));
+
+      if (hasZeroLoginWebhook) {
+        setSheetStatusMessage(null);
+        void pushKidExtrasBatchViaWebhook(state.settings.googleSheetWebhookUrl, ordered).then(
+          (res) => {
+            if (res.ok) {
+              setState((prev) => ({
+                ...prev,
+                kidExtraRecords: prev.kidExtraRecords.map((r) =>
+                  targetIdSet.has(r.id) ? { ...r, sheetSynced: true } : r
+                ),
+              }));
+              ordered.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
+              const warn = res.needsScriptUpdateForPhotos || res.needsScriptUpdateForUnified;
+              const msg = res.needsScriptUpdateForUnified
+                ? `ส่งบันทึกเพิ่มเติมเด็ก ${ordered.length} รายการเข้าแท็บ "${SHEET_TAB_KID_EXTRAS}" แล้ว (อัปเดตโค้ด Apps Script v3 เพื่อให้รวมในแท็บ "${SHEET_TAB_UNIFIED}" อัตโนมัติ)`
+                : res.message;
+              setSheetStatusMessage({ type: warn ? 'error' : 'success', text: msg });
+              setToastMessage(msg);
+            } else {
+              setSheetStatusMessage({ type: 'error', text: res.message });
+              setToastMessage(res.message);
+            }
+          }
+        );
+        return;
+      }
+
+      if (!state.settings.googleSheetId) {
+        handleRequestCreateSheet();
+        return;
+      }
+
+      setSheetConfirmRequest({
+        title: 'ยืนยันส่งบันทึกเพิ่มเติมเด็กขึ้น Google Sheet',
+        description: `ต้องการเพิ่มรายการเพิ่มเติมของเด็กจำนวน ${ordered.length} รายการ ลงในแท็บ "${SHEET_TAB_KID_EXTRAS}" และ "${SHEET_TAB_UNIFIED}" ใช่หรือไม่?`,
+        details: [
+          `ไฟล์ปลายทาง: ${state.settings.googleSheetTitle || state.settings.googleSheetId}`,
+          `จำนวนแถวที่จะเพิ่ม: ${ordered.length} แถว`,
+        ],
+        confirmLabel: `ส่ง ${ordered.length} รายการขึ้น Sheet`,
+        onConfirm: async () => {
+          setIsSheetBusy(true);
+          setSheetStatusMessage(null);
+          try {
+            const appended = await appendKidExtrasToGoogleSheet(
+              state.settings.googleSheetId,
+              ordered
+            );
+            const unifiedRows = buildAllUnifiedRows({
+              kidLogs: [],
+              kidExtras: ordered,
+              caregiverLogs: [],
+              caregiverLeaves: [],
+            });
+            await appendUnifiedRecordsToGoogleSheet(state.settings.googleSheetId, unifiedRows);
+            setState((prev) => ({
+              ...prev,
+              kidExtraRecords: prev.kidExtraRecords.map((r) =>
+                targetIdSet.has(r.id) ? { ...r, sheetSynced: true } : r
+              ),
+            }));
+            ordered.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
+            setSheetStatusMessage({
+              type: 'success',
+              text: `ส่งบันทึกเพิ่มเติมเด็ก ${appended} รายการขึ้น Google Sheet เรียบร้อยแล้ว`,
+            });
+            setToastMessage(`ส่งบันทึกเพิ่มเติมเด็ก ${appended} รายการแล้ว`);
+            setSheetConfirmRequest(null);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'ส่งบันทึกเพิ่มเติมเด็กขึ้น Google Sheet ไม่สำเร็จ';
+            setSheetStatusMessage({ type: 'error', text: msg });
+            setToastMessage(msg);
+          } finally {
+            setIsSheetBusy(false);
+          }
+        },
+      });
+    },
+    [
+      state.kidExtraRecords,
+      hasZeroLoginWebhook,
+      state.settings.googleSheetWebhookUrl,
+      state.settings.googleSheetId,
+      state.settings.googleSheetTitle,
+      handleRequestCreateSheet,
+    ]
+  );
+
+  const handleRequestSyncCaregiverLeaves = useCallback(() => {
+    if (state.caregiverLeaves.length === 0) {
+      setToastMessage('ยังไม่มีรายการแจ้งลางานพี่เลี้ยงสำหรับส่งขึ้น Google Sheet');
       return;
     }
+    const ordered = [...state.caregiverLeaves].reverse();
+
+    if (hasZeroLoginWebhook) {
+      setSheetStatusMessage(null);
+      void pushCaregiverLeavesViaWebhook(state.settings.googleSheetWebhookUrl, ordered).then(
+        (res) => {
+          if (res.ok) {
+            const warn = Boolean(res.needsScriptUpdateForUnified);
+            const msg = warn
+              ? `ส่งแจ้งลางานพี่เลี้ยง ${ordered.length} รายการเข้าแท็บ "${SHEET_TAB_CAREGIVER_LEAVES}" แล้ว (อัปเดตโค้ด Apps Script v3 เพื่อให้รวมในแท็บ "${SHEET_TAB_UNIFIED}" และไม่ซ้ำแถวอัตโนมัติ)`
+              : `ส่งรายการแจ้งลางานพี่เลี้ยง ${ordered.length} รายการเข้า Google Sheet เรียบร้อยแล้ว`;
+            setSheetStatusMessage({ type: warn ? 'error' : 'success', text: msg });
+            setToastMessage(msg);
+          } else {
+            setSheetStatusMessage({ type: 'error', text: res.message });
+            setToastMessage(res.message);
+          }
+        }
+      );
+      return;
+    }
+
+    if (!state.settings.googleSheetId) {
+      handleRequestCreateSheet();
+      return;
+    }
+
+    setSheetConfirmRequest({
+      title: 'ยืนยันส่งรายการแจ้งลางานพี่เลี้ยงขึ้น Google Sheet',
+      description: `ต้องการเพิ่มรายการแจ้งลางานพี่เลี้ยงจำนวน ${ordered.length} รายการ ลงในแท็บ "${SHEET_TAB_CAREGIVER_LEAVES}" และ "${SHEET_TAB_UNIFIED}" ใช่หรือไม่?`,
+      details: [
+        `ไฟล์ปลายทาง: ${state.settings.googleSheetTitle || state.settings.googleSheetId}`,
+        `จำนวนใบลาที่จะส่ง: ${ordered.length} รายการ`,
+      ],
+      confirmLabel: `ส่ง ${ordered.length} รายการขึ้น Sheet`,
+      onConfirm: async () => {
+        setIsSheetBusy(true);
+        setSheetStatusMessage(null);
+        try {
+          const appended = await appendCaregiverLeavesToGoogleSheet(
+            state.settings.googleSheetId,
+            ordered
+          );
+          const unifiedRows = buildAllUnifiedRows({
+            kidLogs: [],
+            kidExtras: [],
+            caregiverLogs: [],
+            caregiverLeaves: ordered,
+          });
+          await appendUnifiedRecordsToGoogleSheet(state.settings.googleSheetId, unifiedRows);
+          setSheetStatusMessage({
+            type: 'success',
+            text: `ส่งรายการแจ้งลางานพี่เลี้ยง ${appended} รายการขึ้น Google Sheet เรียบร้อยแล้ว`,
+          });
+          setToastMessage(`ส่งแจ้งลางานพี่เลี้ยง ${appended} รายการแล้ว`);
+          setSheetConfirmRequest(null);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'ส่งรายการแจ้งลาขึ้น Google Sheet ไม่สำเร็จ';
+          setSheetStatusMessage({ type: 'error', text: msg });
+          setToastMessage(msg);
+        } finally {
+          setIsSheetBusy(false);
+        }
+      },
+    });
+  }, [
+    state.caregiverLeaves,
+    hasZeroLoginWebhook,
+    state.settings.googleSheetWebhookUrl,
+    state.settings.googleSheetId,
+    state.settings.googleSheetTitle,
+    handleRequestCreateSheet,
+  ]);
+
+  const handleRequestSyncBothToSheet = useCallback(() => {
+    const unsyncedKids = [...state.logs.filter((l) => !l.sheetSynced)].reverse();
+    const unsyncedExtras = [...state.kidExtraRecords.filter((r) => !r.sheetSynced)].reverse();
+    const unsyncedCg = [...state.caregiverLogs.filter((l) => !l.sheetSynced)].reverse();
+    const allLeaves = [...state.caregiverLeaves].reverse();
+    const totalAllRecords =
+      state.logs.length +
+      state.kidExtraRecords.length +
+      state.caregiverLogs.length +
+      state.caregiverLeaves.length;
+
+    if (totalAllRecords === 0) {
+      setToastMessage('ยังไม่มีข้อมูลสำหรับส่งเข้า Google Sheet');
+      return;
+    }
+
     const kidIdSet = new Set(unsyncedKids.map((l) => l.id));
+    const extraIdSet = new Set(unsyncedExtras.map((r) => r.id));
     const cgIdSet = new Set(unsyncedCg.map((l) => l.id));
 
-    // Zero-login Webhook mode: push both tabs directly with 1 tap
+    // Zero-login Webhook mode: push all unsynced detail rows + all leaves + backfill unified master tab with ZERO duplicates
     if (hasZeroLoginWebhook) {
       setSheetStatusMessage(null);
       void (async () => {
-        let kidCount = 0;
-        let cgCount = 0;
+        let photosSaved = 0;
+        let needsPhotoUpdate = false;
+        let needsUnifiedUpdate = false;
+        let warningText = '';
+
         if (unsyncedKids.length > 0) {
           const r1 = await pushKidLogsViaWebhook(state.settings.googleSheetWebhookUrl, unsyncedKids);
           if (!r1.ok) {
@@ -1185,8 +1533,32 @@ export default function App() {
             setToastMessage(r1.message);
             return;
           }
-          kidCount = r1.appended;
+          photosSaved += r1.photosSaved ?? 0;
+          if (r1.needsScriptUpdateForPhotos) {
+            needsPhotoUpdate = true;
+            warningText = r1.message;
+          }
+          if (r1.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
         }
+
+        if (unsyncedExtras.length > 0) {
+          const rExtra = await pushKidExtrasBatchViaWebhook(
+            state.settings.googleSheetWebhookUrl,
+            unsyncedExtras
+          );
+          if (!rExtra.ok) {
+            setSheetStatusMessage({ type: 'error', text: rExtra.message });
+            setToastMessage(rExtra.message);
+            return;
+          }
+          photosSaved += rExtra.photosSaved ?? 0;
+          if (rExtra.needsScriptUpdateForPhotos) {
+            needsPhotoUpdate = true;
+            warningText = rExtra.message;
+          }
+          if (rExtra.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
+        }
+
         if (unsyncedCg.length > 0) {
           const r2 = await pushCaregiverLogsViaWebhook(
             state.settings.googleSheetWebhookUrl,
@@ -1197,20 +1569,70 @@ export default function App() {
             setToastMessage(r2.message);
             return;
           }
-          cgCount = r2.appended;
+          photosSaved += r2.photosSaved ?? 0;
+          if (r2.needsScriptUpdateForPhotos) {
+            needsPhotoUpdate = true;
+            warningText = r2.message;
+          }
+          if (r2.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
         }
+
+        if (allLeaves.length > 0) {
+          const rLeave = await pushCaregiverLeavesViaWebhook(
+            state.settings.googleSheetWebhookUrl,
+            allLeaves
+          );
+          if (!rLeave.ok) {
+            setSheetStatusMessage({ type: 'error', text: rLeave.message });
+            setToastMessage(rLeave.message);
+            return;
+          }
+          if (rLeave.needsScriptUpdateForUnified) needsUnifiedUpdate = true;
+        }
+
+        // Backfill/upsert ALL historical records into the single Master Unified Sheet tab ("รวมทุกรายการบ้านน้องหมี")
+        const rUnified = await pushUnifiedMasterViaWebhook(state.settings.googleSheetWebhookUrl, {
+          kidLogs: state.logs,
+          kidExtras: state.kidExtraRecords,
+          caregiverLogs: state.caregiverLogs,
+          caregiverLeaves: state.caregiverLeaves,
+        });
+        if (!rUnified.ok) {
+          setSheetStatusMessage({ type: 'error', text: rUnified.message });
+          setToastMessage(rUnified.message);
+          return;
+        }
+        if (rUnified.needsScriptUpdateForUnified) {
+          needsUnifiedUpdate = true;
+          warningText = rUnified.message;
+        }
+
         setState((prev) => ({
           ...prev,
           logs: prev.logs.map((l) => (kidIdSet.has(l.id) ? { ...l, sheetSynced: true } : l)),
+          kidExtraRecords: prev.kidExtraRecords.map((r) =>
+            extraIdSet.has(r.id) ? { ...r, sheetSynced: true } : r
+          ),
           caregiverLogs: prev.caregiverLogs.map((l) =>
             cgIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
           ),
         }));
+        unsyncedKids.forEach((l) => void markCheckInLogSheetSyncedInCloud(l.id));
+        unsyncedExtras.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
+        unsyncedCg.forEach((c) => void markCaregiverLogSheetSyncedInCloud(c.id));
+
+        const summaryText = needsPhotoUpdate
+          ? warningText
+          : needsUnifiedUpdate
+          ? `ส่งข้อมูลลงแท็บย่อยแล้ว แต่กรุณาคัดลอกโค้ด Apps Script v3 ไป Deploy ทับ 1 ครั้ง เพื่อให้รวบรวมทุกรายการลงแท็บ "${SHEET_TAB_UNIFIED}" ใน Sheet เดียวกันค่ะ`
+          : `รวบรวมข้อมูลทั้งหมด ${totalAllRecords} รายการเข้า Google Sheet เดียวกันแล้ว (เช็คอินเด็ก ${state.logs.length} · เพิ่มเติมเด็ก ${state.kidExtraRecords.length} · เข้า–ออกงาน ${state.caregiverLogs.length} · แจ้งลา ${state.caregiverLeaves.length}${
+              photosSaved > 0 ? ` · ภาพ ${photosSaved} รูป` : ''
+            })`;
         setSheetStatusMessage({
-          type: 'success',
-          text: `ส่งข้อมูลขึ้น Google Sheet สำเร็จ (เด็ก ${kidCount} รายการ · พี่เลี้ยง ${cgCount} รายการ)`,
+          type: needsPhotoUpdate || needsUnifiedUpdate ? 'error' : 'success',
+          text: summaryText,
         });
-        setToastMessage(`ส่งขึ้น Google Sheet สำเร็จ (เด็ก ${kidCount} · พี่เลี้ยง ${cgCount})`);
+        setToastMessage(summaryText);
       })();
       return;
     }
@@ -1220,41 +1642,62 @@ export default function App() {
       return;
     }
 
+    const unifiedRows = buildAllUnifiedRows({
+      kidLogs: unsyncedKids.length > 0 ? unsyncedKids : state.logs,
+      kidExtras: unsyncedExtras.length > 0 ? unsyncedExtras : state.kidExtraRecords,
+      caregiverLogs: unsyncedCg.length > 0 ? unsyncedCg : state.caregiverLogs,
+      caregiverLeaves: allLeaves,
+    });
+
     setSheetConfirmRequest({
-      title: 'ยืนยันส่งข้อมูลใหม่ทั้งหมดขึ้น Google Sheet',
-      description: 'ระบบจะอัปเดตข้อมูลใหม่ลงในทั้ง 2 แท็บของไฟล์ Google Sheet บ้านน้องหมี',
+      title: 'ยืนยันรวมข้อมูลทั้งหมดเข้า Google Sheet เดียวกัน',
+      description: 'ระบบจะอัปเดตข้อมูลเด็ก พี่เลี้ยง และแจ้งลางาน ลงในไฟล์ Google Sheet กลางไฟล์เดียวกัน (5 แท็บ)',
       details: [
-        `แท็บ "${SHEET_TAB_KIDS}": เพิ่ม ${unsyncedKids.length} รายการ`,
-        `แท็บ "${SHEET_TAB_CAREGIVERS}": เพิ่ม ${unsyncedCg.length} รายการ`,
+        `แท็บรวม "${SHEET_TAB_UNIFIED}": ${unifiedRows.length} รายการ`,
+        `แท็บ "${SHEET_TAB_KIDS}": เพิ่มใหม่ ${unsyncedKids.length} รายการ`,
+        `แท็บ "${SHEET_TAB_KID_EXTRAS}": เพิ่มใหม่ ${unsyncedExtras.length} รายการ`,
+        `แท็บ "${SHEET_TAB_CAREGIVERS}": เพิ่มใหม่ ${unsyncedCg.length} รายการ`,
+        `แท็บ "${SHEET_TAB_CAREGIVER_LEAVES}": ${allLeaves.length} รายการ`,
       ],
-      confirmLabel: 'ยืนยันส่งขึ้น Google Sheet',
+      confirmLabel: 'ยืนยันส่งเข้า Google Sheet เดียวกัน',
       onConfirm: async () => {
         setIsSheetBusy(true);
         setSheetStatusMessage(null);
         try {
-          let kidCount = 0;
-          let cgCount = 0;
           if (unsyncedKids.length > 0) {
-            kidCount = await appendKidLogsToGoogleSheet(state.settings.googleSheetId, unsyncedKids);
+            await appendKidLogsToGoogleSheet(state.settings.googleSheetId, unsyncedKids);
+          }
+          if (unsyncedExtras.length > 0) {
+            await appendKidExtrasToGoogleSheet(state.settings.googleSheetId, unsyncedExtras);
           }
           if (unsyncedCg.length > 0) {
-            cgCount = await appendCaregiverLogsToGoogleSheet(
-              state.settings.googleSheetId,
-              unsyncedCg
-            );
+            await appendCaregiverLogsToGoogleSheet(state.settings.googleSheetId, unsyncedCg);
+          }
+          if (allLeaves.length > 0) {
+            await appendCaregiverLeavesToGoogleSheet(state.settings.googleSheetId, allLeaves);
+          }
+          if (unifiedRows.length > 0) {
+            await appendUnifiedRecordsToGoogleSheet(state.settings.googleSheetId, unifiedRows);
           }
           setState((prev) => ({
             ...prev,
             logs: prev.logs.map((l) => (kidIdSet.has(l.id) ? { ...l, sheetSynced: true } : l)),
+            kidExtraRecords: prev.kidExtraRecords.map((r) =>
+              extraIdSet.has(r.id) ? { ...r, sheetSynced: true } : r
+            ),
             caregiverLogs: prev.caregiverLogs.map((l) =>
               cgIdSet.has(l.id) ? { ...l, sheetSynced: true } : l
             ),
           }));
+          unsyncedKids.forEach((l) => void markCheckInLogSheetSyncedInCloud(l.id));
+          unsyncedExtras.forEach((r) => void updateKidExtraRecordInCloud(r.id, { sheetSynced: true }));
+          unsyncedCg.forEach((c) => void markCaregiverLogSheetSyncedInCloud(c.id));
+
           setSheetStatusMessage({
             type: 'success',
-            text: `ส่งข้อมูลขึ้น Google Sheet สำเร็จ (เด็ก ${kidCount} รายการ · พี่เลี้ยง ${cgCount} รายการ)`,
+            text: `ส่งข้อมูลรวม ${unifiedRows.length} รายการเข้า Google Sheet เดียวกันเรียบร้อยแล้ว`,
           });
-          setToastMessage(`ส่งขึ้น Google Sheet สำเร็จ (เด็ก ${kidCount} · พี่เลี้ยง ${cgCount})`);
+          setToastMessage(`ส่งข้อมูลรวม ${unifiedRows.length} รายการเข้า Google Sheet แล้ว`);
           setSheetConfirmRequest(null);
         } catch (err) {
           const msg =
@@ -1268,7 +1711,9 @@ export default function App() {
     });
   }, [
     state.logs,
+    state.kidExtraRecords,
     state.caregiverLogs,
+    state.caregiverLeaves,
     hasZeroLoginWebhook,
     state.settings.googleSheetWebhookUrl,
     state.settings.googleSheetId,
@@ -1276,14 +1721,207 @@ export default function App() {
   ]);
 
   const handleDeleteCaregiverLog = useCallback((logId: string) => {
+    const target = state.caregiverLogs.find((l) => l.id === logId);
     setState((prev) => ({
       ...prev,
       caregiverLogs: prev.caregiverLogs.filter((l) => l.id !== logId),
     }));
     void deleteCaregiverLogFromCloud(logId);
+    setToastMessage(
+      target
+        ? `ลบข้อมูลเข้า–ออกงานของ ${target.caregiverNickname} (${target.clockInTime} น.) เรียบร้อยแล้ว`
+        : 'ลบข้อมูลเข้า–ออกงานพี่เลี้ยงเรียบร้อยแล้ว'
+    );
+  }, [state.caregiverLogs]);
+
+  const handleClearCaregiverLogs = useCallback(
+    (mode: 'on_duty' | 'today' | 'all') => {
+      const targetLogs = state.caregiverLogs.filter((l) => {
+        if (mode === 'on_duty') return l.status === 'on_duty';
+        if (mode === 'today') return l.dateKey === clock.dateKey;
+        return true;
+      });
+      if (targetLogs.length === 0) {
+        setToastMessage('ไม่มีรายการพี่เลี้ยงที่ต้องเคลียร์ในตอนนี้');
+        return;
+      }
+      const removeIds = new Set(targetLogs.map((l) => l.id));
+      setState((prev) => ({
+        ...prev,
+        caregiverLogs: prev.caregiverLogs.filter((l) => !removeIds.has(l.id)),
+      }));
+      void deleteCaregiverLogsBatchFromCloud(Array.from(removeIds));
+      const modeLabel =
+        mode === 'on_duty'
+          ? 'รายการที่กำลังเข้างาน'
+          : mode === 'today'
+          ? 'รายการพี่เลี้ยงวันนี้'
+          : 'ประวัติพี่เลี้ยงทั้งหมด';
+      setToastMessage(`เคลียร์${modeLabel}แล้ว ${targetLogs.length} รายการ`);
+    },
+    [state.caregiverLogs, clock.dateKey]
+  );
+
+  const handleAddCaregiverLeave = useCallback(
+    (leave: CaregiverLeaveRequest) => {
+      setState((prev) => ({
+        ...prev,
+        caregiverLeaves: [leave, ...prev.caregiverLeaves],
+      }));
+      void saveCaregiverLeaveToCloud(leave);
+      if (hasZeroLoginWebhook) {
+        void pushCaregiverLeavesViaWebhook(state.settings.googleSheetWebhookUrl, [leave]);
+      }
+      const kindText = leave.formKind === 'urgent' ? 'แจ้งลางานด่วน' : 'ส่งใบลาล่วงหน้า';
+      const daysText = leave.quotaDays > 0 ? `${leave.quotaDays} วัน` : `${leave.dates.length} วัน`;
+      setToastMessage(
+        `${kindText}ของ ${leave.caregiverNickname} (${daysText}) เรียบร้อยแล้ว`
+      );
+    },
+    [hasZeroLoginWebhook, state.settings.googleSheetWebhookUrl]
+  );
+
+  const handleUpdateCaregiverLeave = useCallback(
+    (leaveId: string, patch: CaregiverLeaveUpdatePatch) => {
+      const updatedAtIso = new Date().toISOString();
+      const existing = state.caregiverLeaves.find((lv) => lv.id === leaveId);
+      const updatedLeave = existing ? { ...existing, ...patch, updatedAtIso } : null;
+      setState((prev) => ({
+        ...prev,
+        caregiverLeaves: prev.caregiverLeaves.map((lv) =>
+          lv.id === leaveId ? { ...lv, ...patch, updatedAtIso } : lv
+        ),
+      }));
+      void updateCaregiverLeaveInCloud(leaveId, { ...patch, updatedAtIso });
+      if (hasZeroLoginWebhook && updatedLeave) {
+        void pushCaregiverLeavesViaWebhook(state.settings.googleSheetWebhookUrl, [updatedLeave]);
+      }
+      if (patch.status === 'approved') {
+        setToastMessage('อนุมัติใบลาพี่เลี้ยงเรียบร้อยแล้ว (ซิงก์ทุกเครื่องทันที)');
+      } else if (patch.status === 'cancelled') {
+        setToastMessage('ยกเลิกใบลาพี่เลี้ยงเรียบร้อยแล้ว');
+      } else if (patch.replacementCaregiverName) {
+        setToastMessage(`บันทึกผู้เข้าเวรแทน: ${patch.replacementCaregiverName} เรียบร้อยแล้ว`);
+      } else {
+        setToastMessage('แก้ไขข้อมูลวันลาเรียบร้อยแล้ว (ซิงก์ทุกเครื่องทันที)');
+      }
+    },
+    [state.caregiverLeaves, hasZeroLoginWebhook, state.settings.googleSheetWebhookUrl]
+  );
+
+  const handleDeleteCaregiverLeave = useCallback((leaveId: string) => {
+    setState((prev) => ({
+      ...prev,
+      caregiverLeaves: prev.caregiverLeaves.filter((lv) => lv.id !== leaveId),
+    }));
+    void deleteCaregiverLeaveFromCloud(leaveId);
+    setToastMessage('ลบรายการแจ้งลาพี่เลี้ยงเรียบร้อยแล้ว');
   }, []);
 
-  const isFramedPreview = deviceMode !== 'desktop';
+  const pendingKidExtrasCount = useMemo(
+    () => state.kidExtraRecords.filter((r) => r.status === 'pending').length,
+    [state.kidExtraRecords]
+  );
+
+  const handleAddKidExtraRecord = useCallback(
+    async (payload: KidExtraSubmissionPayload) => {
+      const autoResolved =
+        payload.category === 'clothing_size' || payload.category === 'health_metrics';
+      const newRecord: KidExtraRecord = {
+        id: `kex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        category: payload.category,
+        memberId: payload.memberId,
+        memberNickname: payload.memberNickname,
+        memberTeam: payload.memberTeam,
+        dateKey: clock.dateKey,
+        timeString: clock.timeString,
+        title: payload.title,
+        details: payload.details,
+        severity: payload.severity,
+        temperatureC: payload.temperatureC,
+        location: payload.location,
+        amountBaht: payload.amountBaht,
+        shirtSize: payload.shirtSize,
+        pantsSize: payload.pantsSize,
+        shoeSize: payload.shoeSize,
+        weightKg: payload.weightKg,
+        heightCm: payload.heightCm,
+        healthNote: payload.healthNote,
+        photoDataUrl: payload.photoDataUrl,
+        status: autoResolved ? 'resolved' : 'pending',
+        sheetSynced: false,
+        createdAtIso: new Date().toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        kidExtraRecords: [newRecord, ...prev.kidExtraRecords].slice(0, 300),
+      }));
+      void saveKidExtraRecordToCloud(newRecord);
+
+      if (hasZeroLoginWebhook) {
+        const res = await pushKidExtraRecordViaWebhook(
+          state.settings.googleSheetWebhookUrl,
+          newRecord,
+          payload.sheetPhotoDataUrl
+        );
+        if (res.ok) {
+          setState((prev) => ({
+            ...prev,
+            kidExtraRecords: prev.kidExtraRecords.map((r) =>
+              r.id === newRecord.id ? { ...r, sheetSynced: true } : r
+            ),
+          }));
+          void updateKidExtraRecordInCloud(newRecord.id, { sheetSynced: true });
+        }
+      }
+
+      setToastMessage(`บันทึก "${payload.title}" ของ ${payload.memberNickname} เรียบร้อยแล้ว`);
+    },
+    [clock.dateKey, clock.timeString, hasZeroLoginWebhook, state.settings.googleSheetWebhookUrl]
+  );
+
+  const handleUpdateKidExtraRecordStatus = useCallback(
+    (
+      recordId: string,
+      status: 'pending' | 'resolved',
+      handledBy: string,
+      handledNote?: string
+    ) => {
+      const existing = state.kidExtraRecords.find((r) => r.id === recordId);
+      const updatedRecord = existing ? { ...existing, status, handledBy, handledNote } : null;
+      setState((prev) => ({
+        ...prev,
+        kidExtraRecords: prev.kidExtraRecords.map((r) =>
+          r.id === recordId ? { ...r, status, handledBy, handledNote } : r
+        ),
+      }));
+      void updateKidExtraRecordInCloud(recordId, { status, handledBy, handledNote });
+      if (hasZeroLoginWebhook && updatedRecord) {
+        void pushUnifiedMasterViaWebhook(state.settings.googleSheetWebhookUrl, {
+          kidLogs: [],
+          kidExtras: [updatedRecord],
+          caregiverLogs: [],
+          caregiverLeaves: [],
+        });
+      }
+      setToastMessage(
+        status === 'resolved'
+          ? `อัปเดตสถานะเป็นดำเนินการแล้ว (โดย ${handledBy})`
+          : `เปลี่ยนสถานะเป็นรอดำเนินการ (โดย ${handledBy})`
+      );
+    },
+    [state.kidExtraRecords, hasZeroLoginWebhook, state.settings.googleSheetWebhookUrl]
+  );
+
+  const handleDeleteKidExtraRecord = useCallback((recordId: string) => {
+    setState((prev) => ({
+      ...prev,
+      kidExtraRecords: prev.kidExtraRecords.filter((r) => r.id !== recordId),
+    }));
+    void deleteKidExtraRecordFromCloud(recordId);
+    setToastMessage('ลบรายการบันทึกเพิ่มเติมเรียบร้อยแล้ว');
+  }, []);
 
   const appContent = (
     <>
@@ -1298,17 +1936,15 @@ export default function App() {
           faqItems={state.faqItems}
           caregivers={state.caregivers}
           caregiverLogs={state.caregiverLogs}
+          caregiverLeaves={state.caregiverLeaves}
+          kidExtraRecords={state.kidExtraRecords}
           settings={state.settings}
           clock={clock}
-          deviceSwitcherSlot={
-            !isFramedPreview ? (
-              <DevicePreviewSwitcher mode={deviceMode} onChange={setDeviceMode} compact />
-            ) : undefined
-          }
           onClose={() => setIsAdminView(false)}
           onUpdateSettings={handleUpdateSettings}
           onUpdatePermission={handleUpdatePermission}
           onAddCustomAction={handleAddCustomAction}
+          onUpdateCustomAction={handleUpdateCustomAction}
           onDeleteCustomAction={handleDeleteCustomAction}
           onAddMember={handleAddMember}
           onUpdateMember={handleUpdateMember}
@@ -1325,6 +1961,10 @@ export default function App() {
           onUpdateCaregiver={handleUpdateCaregiver}
           onForceClockOutCaregiver={(logId) => void handleCaregiverClockOut(logId)}
           onDeleteCaregiverLog={handleDeleteCaregiverLog}
+          onClearCaregiverLogs={handleClearCaregiverLogs}
+          onAddCaregiverLeave={handleAddCaregiverLeave}
+          onUpdateCaregiverLeave={handleUpdateCaregiverLeave}
+          onDeleteCaregiverLeave={handleDeleteCaregiverLeave}
           internetTimeSynced={internetTimeSynced}
           googleUserEmail={googleUserEmail}
           isGoogleConnected={isGoogleConnected}
@@ -1338,8 +1978,11 @@ export default function App() {
           onGoogleSignOut={() => void handleGoogleSignOut()}
           onRequestCreateSheet={handleRequestCreateSheet}
           onRequestSyncKids={handleRequestSyncKidLogs}
+          onRequestSyncKidExtras={handleRequestSyncKidExtras}
           onRequestSyncCaregivers={handleRequestSyncCaregiverLogs}
+          onRequestSyncCaregiverLeaves={handleRequestSyncCaregiverLeaves}
           onRequestSyncBoth={handleRequestSyncBothToSheet}
+          adminRole={adminAccountRole}
         />
       ) : (
         /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = announcement + action buttons) */
@@ -1351,7 +1994,7 @@ export default function App() {
                   : 'py-6 @tablet:py-10 space-y-5 @tablet:space-y-7'
               }`}
             >
-              {/* Sitting Bear SVG — Tummy toggles announcement + action buttons; Right Paw = Quick Q&A, Right Ear = Change PIN, Left Cheek = Mock Time, Right Eye = Admin */}
+              {/* Sitting Bear SVG — Nose = Caregiver Bear Calendar & Leave Hub; Tummy = Kids panel; Right Paw = Quick Q&A; Left Cheek = Mock Time; Forehead = Admin/Creator */}
               <BearMascotHero
                 clock={clock}
                 schedule={schedule}
@@ -1359,14 +2002,13 @@ export default function App() {
                 isExpanded={isBearExpanded}
                 birthdayCelebrants={birthdayCelebrants}
                 birthdayCakes={state.birthdayCakes}
-                deviceSwitcherSlot={
-                  <DevicePreviewSwitcher mode={deviceMode} onChange={setDeviceMode} compact blink />
-                }
+                pendingKidExtrasCount={pendingKidExtrasCount}
                 onTummyClick={() => setIsBearExpanded((prev) => !prev)}
+                onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
                 onOpenQuickQa={() => setQuickQaOpen(true)}
                 onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
+                onOpenKidExtras={() => setKidExtrasOpen(true)}
                 onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
-                onOpenChangePin={() => setChangePinOpen(true)}
                 onSecretMockTimeTrigger={() => setMockTimeModalOpen(true)}
                 onSecretAdminTrigger={() => setAdminPinOpen(true)}
               />
@@ -1389,13 +2031,13 @@ export default function App() {
                     permissions={state.permissions}
                     caregivers={state.caregivers}
                     caregiverLogs={state.caregiverLogs}
+                    caregiverLeaves={state.caregiverLeaves}
                     settings={state.settings}
                     schoolJuniorCutoff={state.settings.schoolJuniorCutoff}
                     schoolSeniorCutoff={state.settings.schoolSeniorCutoff}
                     onSelectAction={(action) => setSelectedAction(action)}
                     onConfigureActionPermission={(action) => setPermissionConfigAction(action)}
                     onOpenAddAction={() => setAddCustomActionOpen(true)}
-                    onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
                     onClosePanel={() => setIsBearExpanded(false)}
                   />
                 </motion.div>
@@ -1403,11 +2045,15 @@ export default function App() {
             </AnimatePresence>
           </div>
 
-          {/* Caregiver Clock-In / Clock-Out (8-hour rule), Schedule & Attendance History Modal */}
+          {/* Caregiver Bear Calendar Clock-In / Clock-Out (8-hour rule), 30-Day Leave, Urgent 10s Leave, Action Permissions & Admin Hub */}
           <CaregiverShiftModal
             open={caregiverModalOpen}
+            members={state.members}
             caregivers={state.caregivers}
             caregiverLogs={state.caregiverLogs}
+            caregiverLeaves={state.caregiverLeaves}
+            permissions={state.permissions}
+            customActions={state.customActions}
             clock={clock}
             settings={state.settings}
             internetTimeOffsetMs={internetTimeOffsetMs}
@@ -1421,6 +2067,15 @@ export default function App() {
             onClockIn={handleCaregiverClockIn}
             onClockOut={handleCaregiverClockOut}
             onUpdateCaregiver={handleUpdateCaregiver}
+            onDeleteCaregiverLog={handleDeleteCaregiverLog}
+            onClearCaregiverLogs={handleClearCaregiverLogs}
+            onAddCaregiverLeave={handleAddCaregiverLeave}
+            onUpdateCaregiverLeave={handleUpdateCaregiverLeave}
+            onDeleteCaregiverLeave={handleDeleteCaregiverLeave}
+            onUpdatePermission={handleUpdatePermission}
+            onAddCustomAction={handleAddCustomAction}
+            onUpdateCustomAction={handleUpdateCustomAction}
+            onDeleteCustomAction={handleDeleteCustomAction}
             onGoogleSignIn={() => void handleGoogleSignIn()}
             onRequestCreateSheet={handleRequestCreateSheet}
             onRequestSyncCaregivers={handleRequestSyncCaregiverLogs}
@@ -1447,21 +2102,25 @@ export default function App() {
             onOpenPermissionSettings={(action) => setPermissionConfigAction(action)}
           />
 
-          {/* Quick Action Permission Settings Modal (Admin PIN protected) */}
+          {/* Quick Action Permission Settings Modal (Any Caregiver PIN or Admin PIN) */}
           <ActionPermissionModal
             action={permissionConfigAction}
             permission={permissionConfigAction ? state.permissions[permissionConfigAction.id] : null}
             members={state.members}
+            caregivers={state.caregivers}
+            customActions={state.customActions}
             adminPin={state.settings.adminPin}
             onClose={() => setPermissionConfigAction(null)}
             onUpdatePermission={handleUpdatePermission}
+            onUpdateCustomAction={handleUpdateCustomAction}
             onDeleteCustomAction={handleDeleteCustomAction}
           />
 
-          {/* Add Custom Action Modal (Admin PIN protected) */}
+          {/* Add Custom Action Modal (Any Caregiver PIN or Admin PIN) */}
           <AddCustomActionModal
             open={addCustomActionOpen}
             members={state.members}
+            caregivers={state.caregivers}
             adminPin={state.settings.adminPin}
             onClose={() => setAddCustomActionOpen(false)}
             onCreateAction={handleAddCustomAction}
@@ -1493,6 +2152,27 @@ export default function App() {
             onClose={() => setLaundryModalOpen(false)}
           />
 
+          {/* Kid Extras Modal (1. Illness, 2. Lost Item, 3. Purchase/Receipt, 4. Receipts, 5. Clothing/Shoe Size, 6. Health Weight/Height, 7. Change PIN) */}
+          {kidExtrasOpen && (
+            <KidExtrasModal
+              members={state.members}
+              caregivers={state.caregivers}
+              records={state.kidExtraRecords}
+              settings={state.settings}
+              clock={clock}
+              internetTimeOffsetMs={internetTimeOffsetMs}
+              internetTimeSynced={internetTimeSynced}
+              onSubmitRecord={handleAddKidExtraRecord}
+              onUpdateRecordStatus={handleUpdateKidExtraRecordStatus}
+              onDeleteRecord={handleDeleteKidExtraRecord}
+              onOpenChangePin={() => {
+                setKidExtrasOpen(false);
+                setChangePinOpen(true);
+              }}
+              onClose={() => setKidExtrasOpen(false)}
+            />
+          )}
+
           {/* Quick Q&A Modal triggered by tapping bear's right hind paw */}
           <QuickQaModal
             open={quickQaOpen}
@@ -1503,12 +2183,13 @@ export default function App() {
             onClose={() => setQuickQaOpen(false)}
           />
 
-          {/* Secret Admin PIN Modal (PIN: 9292) */}
+          {/* Secret Admin / Creator PIN Modal (Admin: 9292, Creator: 1629) */}
           <AdminPinModal
             open={adminPinOpen}
             adminPin={state.settings.adminPin}
             onClose={() => setAdminPinOpen(false)}
-            onSuccess={() => {
+            onSuccess={(role) => {
+              setAdminAccountRole(role);
               setAdminPinOpen(false);
               setIsAdminView(true);
             }}
@@ -1557,36 +2238,6 @@ export default function App() {
       />
     </>
   );
-
-  if (isFramedPreview) {
-    return (
-      <div className="min-h-dvh bg-gradient-to-b from-[#FDF2F8] via-[#FFFBEB] to-[#FEF9C3] flex flex-col items-center">
-        {/* Top Preview Toolbar */}
-        <div className="w-full sticky top-0 z-50 h-14 bg-white/95 backdrop-blur-md border-b border-[#FCE7F3] px-4 flex items-center justify-between sm:justify-center gap-4">
-          <span className="text-xs font-display font-semibold text-[#7C4D33]">
-            จำลองหน้าจอ:{' '}
-            <strong className="text-[#DB2777]">
-              {deviceMode === 'mobile' ? 'มือถือ (390px)' : 'แท็บเล็ต / iPad (820px)'}
-            </strong>
-          </span>
-          <DevicePreviewSwitcher mode={deviceMode} onChange={setDeviceMode} />
-        </div>
-
-        {/* Framed Device Viewport — transform isolates fixed modals inside the simulated device screen */}
-        <div className="w-full flex-1 flex items-center justify-center p-3 sm:p-5">
-          <div
-            className={`relative w-full h-[calc(100dvh-5.5rem)] rounded-[28px] border-4 border-white ring-2 ring-[#F9A8D4]/80 shadow-[0_20px_60px_rgba(74,37,17,0.16)] overflow-hidden [transform:translateZ(0)] bg-[#FEF9C3] transition-[max-width] duration-200 ${
-              deviceMode === 'mobile' ? 'max-w-[390px]' : 'max-w-[820px]'
-            }`}
-          >
-            <div className="w-full h-full overflow-y-auto overflow-x-hidden @container">
-              {appContent}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="@container w-full min-h-dvh relative">

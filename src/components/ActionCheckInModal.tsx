@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Camera, CheckCircle2, KeyRound, Lock, Settings, UserCheck, X } from 'lucide-react';
-import { TEAM_META } from '../data/initialData';
+import { isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
   ActionDefinition,
   ActionPermission,
@@ -109,8 +109,10 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
   useEffect(() => {
     if (!action || !selectedMember || activeStepMethod !== 'pin' || pin.length !== 4) return;
 
-    const expectedPin = requiresCaretakerPin ? adminPin : selectedMember.pin;
-    if (pin === expectedPin) {
+    const isValidPin = requiresCaretakerPin
+      ? isAdminOrCreatorPin(pin, adminPin)
+      : pin === selectedMember.pin;
+    if (isValidPin) {
       void onConfirmCheckIn(selectedMember, requiresCaretakerPin, { method: 'pin' });
       onClose();
     } else {

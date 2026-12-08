@@ -335,7 +335,7 @@ export const BearNeckCostume: React.FC<BearCostumeLayerProps> = ({ festival }) =
 
 /**
  * Headwear & side props layer (rendered on top of the bear SVG).
- * Carefully positioned so Right Ear (154,48), Right Eye (132,80), Left Cheek (73,96),
+ * Carefully positioned so Forehead (110,58), Left Cheek (73,96), Nose (110,91),
  * and Tummy Heart (110,156) remain 100% unobstructed and tappable!
  */
 export const BearHeadAndPropsCostume: React.FC<BearCostumeLayerProps> = ({ festival }) => {

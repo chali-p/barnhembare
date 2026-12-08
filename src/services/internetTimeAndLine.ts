@@ -226,3 +226,31 @@ export function createLogPhotoThumbnail(dataUrl: string, maxWidth = 240): Promis
     img.src = dataUrl;
   });
 }
+
+/**
+ * Compresses a framed check-in/clock-out photo into a crisp ~600px JPEG (~70-120KB)
+ * suitable for fast, reliable upload to Google Drive via Google Apps Script Webhook.
+ */
+export function createSheetPhotoDataUrl(dataUrl: string, maxWidth = 600): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      const ratio = img.height / img.width;
+      const w = Math.min(maxWidth, img.width);
+      const h = Math.round(w * ratio);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.78));
+    };
+    img.src = dataUrl;
+  });
+}
+

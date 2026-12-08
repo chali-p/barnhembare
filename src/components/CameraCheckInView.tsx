@@ -66,6 +66,9 @@ interface CameraCheckInViewProps {
   confirmButtonLabel?: string;
   switchToPinLabel?: string;
   clockOutAfterHours?: number;
+  photoTimePrefix?: string;
+  secondaryStampLine?: string;
+  defaultFacingMode?: 'environment' | 'user';
   onConfirmPhoto: (
     photoDataUrl: string,
     internetTimeText: string,
@@ -220,6 +223,8 @@ async function renderFramedCheckInCanvas(params: {
   customAvatarEmoji?: string;
   clockOutStampLine?: string;
   clockOutAfterHours?: number;
+  photoTimePrefix?: string;
+  secondaryStampLine?: string;
 }): Promise<string> {
   const {
     source,
@@ -236,14 +241,16 @@ async function renderFramedCheckInCanvas(params: {
     customAvatarEmoji,
     clockOutStampLine,
     clockOutAfterHours,
+    photoTimePrefix,
+    secondaryStampLine,
   } = params;
 
   const palette = FRAME_PALETTES[frameStyle] ?? FRAME_PALETTES.bear_pink;
-  const hasClockOutStamp = Boolean(clockOutStampLine);
+  const hasSecondaryStamp = Boolean(clockOutStampLine || secondaryStampLine);
   const W = 720;
   const topHeaderH = 68;
-  const bottomStripH = hasClockOutStamp ? 214 : 166;
-  const H = hasClockOutStamp ? 1008 : 960;
+  const bottomStripH = hasSecondaryStamp ? 214 : 166;
+  const H = hasSecondaryStamp ? 1008 : 960;
   const pad = 28;
   const photoX = pad;
   const photoY = topHeaderH;
@@ -434,7 +441,7 @@ async function renderFramedCheckInCanvas(params: {
   );
 
   // Authoritative Internet Time Pill
-  const timeBoxY = cardY + (hasClockOutStamp ? 86 : 90);
+  const timeBoxY = cardY + (hasSecondaryStamp ? 86 : 90);
   const pillW = photoW - (infoX - photoX) - 18;
   drawRoundedRect(ctx, infoX, timeBoxY, pillW, 40, 12);
   ctx.fillStyle = palette.badgeBg;
@@ -446,16 +453,16 @@ async function renderFramedCheckInCanvas(params: {
   ctx.fillStyle = palette.textMuted;
   ctx.font = '600 17px "IBM Plex Mono", "Anuphan", monospace';
   ctx.textBaseline = 'middle';
+  const timePrefix =
+    photoTimePrefix || (clockOutStampLine ? 'เข้างาน' : 'เวลาอินเทอร์เน็ต');
   ctx.fillText(
-    hasClockOutStamp
-      ? `🌐 เข้างาน: ${internetDateLine} · ${internetTimeLine}`
-      : `🌐 เวลาอินเทอร์เน็ต: ${internetDateLine} · ${internetTimeLine}`,
+    `🌐 ${timePrefix}: ${internetDateLine} · ${internetTimeLine}`,
     infoX + 12,
     timeBoxY + 21
   );
 
-  // Optional 8-hour Clock-Out Time Stamp Pill (for Caregiver Clock-In photos)
-  if (hasClockOutStamp && clockOutStampLine) {
+  // Optional Secondary Stamp Pill (8-hour Clock-Out preview on Clock-In, or worked summary on Clock-Out)
+  if (hasSecondaryStamp) {
     const outBoxY = timeBoxY + 48;
     drawRoundedRect(ctx, infoX, outBoxY, pillW, 42, 12);
     ctx.fillStyle = '#ECFDF5';
@@ -468,11 +475,9 @@ async function renderFramedCheckInCanvas(params: {
     ctx.font = '700 17px "Prompt", "Anuphan", sans-serif';
     ctx.textBaseline = 'middle';
     const hrs = clockOutAfterHours ?? 8;
-    ctx.fillText(
-      `⏰ ออกงานครบ ${hrs} ชม.: ${clockOutStampLine}`,
-      infoX + 12,
-      outBoxY + 22
-    );
+    const secondaryText =
+      secondaryStampLine || `⏰ ออกงานครบ ${hrs} ชม.: ${clockOutStampLine}`;
+    ctx.fillText(secondaryText, infoX + 12, outBoxY + 22);
   }
 
   return canvas.toDataURL('image/jpeg', 0.86);
@@ -492,14 +497,19 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
   confirmButtonLabel,
   switchToPinLabel,
   clockOutAfterHours,
+  photoTimePrefix,
+  secondaryStampLine,
+  defaultFacingMode = 'environment',
   onConfirmPhoto,
   onSwitchToPin,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraRequestSeqRef = useRef(0);
 
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  // Default to rear camera ('environment') automatically, switchable to front camera ('user')
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(defaultFacingMode);
   const [cameraState, setCameraState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [cameraError, setCameraError] = useState('');
   const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null);
@@ -544,6 +554,7 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
 
   const startCamera = useCallback(
     async (mode: 'user' | 'environment') => {
+      const requestSeq = ++cameraRequestSeqRef.current;
       stopCameraStream();
       setCameraState('loading');
       setCameraError('');
@@ -554,36 +565,79 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
         return;
       }
 
-      try {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: { ideal: mode },
-              width: { ideal: 1080 },
-              height: { ideal: 1440 },
-            },
-            audio: false,
-          });
-        } catch {
-          // Fallback without strict facingMode if device only has one camera (e.g. desktop webcam)
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: true,
-            audio: false,
-          });
-        }
+      // Brief yield so mobile hardware cleanly releases the previous camera before opening the other lens
+      await new Promise((r) => window.setTimeout(r, 80));
+      if (cameraRequestSeqRef.current !== requestSeq) return;
 
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+      const tryConstraints: MediaStreamConstraints[] = [
+        {
+          video: {
+            facingMode: { exact: mode },
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
+          },
+          audio: false,
+        },
+        {
+          video: {
+            facingMode: { ideal: mode },
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
+          },
+          audio: false,
+        },
+        {
+          video: true,
+          audio: false,
+        },
+      ];
+
+      let stream: MediaStream | null = null;
+      for (const constraints of tryConstraints) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch {
+          // Try next fallback constraint
         }
-        setCameraState('ready');
-      } catch {
+      }
+
+      // If another request superseded this one or component unmounted, stop immediately to prevent hardware lock
+      if (cameraRequestSeqRef.current !== requestSeq) {
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+        }
+        return;
+      }
+
+      if (!stream) {
         setCameraState('error');
         setCameraError(
           'ไม่สามารถเข้าถึงกล้องได้ (อาจยังไม่ได้กดอนุญาตกล้อง) สามารถลองเปิดใหม่หรือกดถ่ายจากกล้องเครื่องด้านล่างได้'
         );
+        return;
+      }
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        const videoEl = videoRef.current;
+        videoEl.srcObject = stream;
+        await new Promise<void>((resolve) => {
+          if (videoEl.readyState >= 1 && videoEl.videoWidth > 0) {
+            resolve();
+            return;
+          }
+          const onMeta = () => {
+            videoEl.removeEventListener('loadedmetadata', onMeta);
+            resolve();
+          };
+          videoEl.addEventListener('loadedmetadata', onMeta);
+          window.setTimeout(resolve, 1200);
+        });
+        await videoEl.play().catch(() => {});
+      }
+      if (cameraRequestSeqRef.current === requestSeq) {
+        setCameraState('ready');
       }
     },
     [stopCameraStream]
@@ -592,11 +646,13 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
   // Auto-open camera when mounted or facingMode changes (if not currently reviewing captured photo)
   useEffect(() => {
     if (capturedPhotoUrl) {
+      cameraRequestSeqRef.current += 1;
       stopCameraStream();
       return;
     }
     void startCamera(facingMode);
     return () => {
+      cameraRequestSeqRef.current += 1;
       stopCameraStream();
     };
   }, [facingMode, capturedPhotoUrl, startCamera, stopCameraStream]);
@@ -632,6 +688,8 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
         customAvatarEmoji,
         clockOutStampLine: snapClockOut?.photoStampLabel,
         clockOutAfterHours,
+        photoTimePrefix,
+        secondaryStampLine,
       });
       setCapturedPhotoUrl(dataUrl);
       setCapturedTimeText(snapTime.fullLine);
@@ -682,6 +740,8 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
         customAvatarEmoji,
         clockOutStampLine: snapClockOut?.photoStampLabel,
         clockOutAfterHours,
+        photoTimePrefix,
+        secondaryStampLine,
       });
       setCapturedPhotoUrl(framed);
       setCapturedTimeText(snapTime.fullLine);
@@ -851,12 +911,18 @@ export const CameraCheckInView: React.FC<CameraCheckInViewProps> = ({
           <div
             className={`relative max-w-[340px] mx-auto rounded-[28px] p-2.5 border-2 ${palette.twBorder} ${palette.twFrameBg} shadow-[0_10px_28px_rgba(244,114,182,0.16)]`}
           >
-            {/* Top Cute Frame Header */}
+            {/* Top Cute Frame Header with clickable Front/Back Switch Badge */}
             <div className="flex items-center justify-between gap-2 px-2 pb-2 text-xs font-display font-bold text-[#4A2511]">
               <span className="truncate">🐻 {action.shortLabel}</span>
-              <span className="text-[11px] font-semibold text-[#DB2777] shrink-0">
-                {facingMode === 'user' ? 'กล้องหน้า' : 'กล้องหลัง'}
-              </span>
+              <button
+                type="button"
+                onClick={() => setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'))}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/85 hover:bg-white border border-[#FBCFE8] text-[11px] font-semibold text-[#DB2777] shrink-0 cursor-pointer transition-colors"
+                title="แตะเพื่อสลับกล้องหน้า/กล้องหลัง"
+              >
+                <SwitchCamera className="w-3 h-3 shrink-0" />
+                <span>{facingMode === 'environment' ? 'กล้องหลัง' : 'กล้องหน้า'}</span>
+              </button>
             </div>
 
             {/* Live Video Area */}

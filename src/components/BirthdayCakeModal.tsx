@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Cake, Lock, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { BirthdayCakeDesign, CakeToppingType } from '../types/routine';
 import { BirthdayCelebrant, createDefaultWhiteCake } from '../utils/birthdayUtils';
+import { isAdminOrCreatorPin } from '../data/initialData';
 import { BirthdayCakeGraphics } from './BirthdayCakeSvg';
 import { PinPad } from './PinPad';
 
@@ -105,7 +106,7 @@ export const BirthdayCakeModal: React.FC<BirthdayCakeModalProps> = ({
 
   useEffect(() => {
     if (!open || !isPinStep || !activeCelebrant || pin.length !== 4) return;
-    if (pin === activeCelebrant.member.pin || pin === adminPin) {
+    if (pin === activeCelebrant.member.pin || isAdminOrCreatorPin(pin, adminPin)) {
       setUnlockedKey(activeCelebrant.cakeKey);
       setIsPinStep(false);
       setPin('');

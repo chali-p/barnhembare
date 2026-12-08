@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, ShieldAlert, Shirt } from 'lucide-react';
+import { Clock, LayoutGrid, ShieldAlert, Shirt } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BirthdayCakeDesign } from '../types/routine';
 import { getBearFestivalForDate } from '../utils/bearFestivals';
@@ -16,11 +16,13 @@ interface BearMascotHeroProps {
   isExpanded: boolean;
   birthdayCelebrants: BirthdayCelebrant[];
   birthdayCakes: Record<string, BirthdayCakeDesign>;
+  pendingKidExtrasCount?: number;
   onTummyClick: () => void;
   onOpenQuickQa: () => void;
   onOpenLaundrySchedule: () => void;
+  onOpenKidExtras: () => void;
   onOpenBirthdayCake: (cakeKey: string) => void;
-  onOpenChangePin: () => void;
+  onOpenCaregiverModal: () => void;
   onSecretMockTimeTrigger: () => void;
   onSecretAdminTrigger: () => void;
   deviceSwitcherSlot?: React.ReactNode;
@@ -33,11 +35,13 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
   isExpanded,
   birthdayCelebrants,
   birthdayCakes,
+  pendingKidExtrasCount = 0,
   onTummyClick,
   onOpenQuickQa,
   onOpenLaundrySchedule,
+  onOpenKidExtras,
   onOpenBirthdayCake,
-  onOpenChangePin,
+  onOpenCaregiverModal,
   onSecretMockTimeTrigger,
   onSecretAdminTrigger,
   deviceSwitcherSlot,
@@ -68,7 +72,7 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
               : 'flex items-center justify-center'
           }
         >
-          {/* Sitting Cartoon Bear SVG (1 Bear) — Tummy toggles Announcement + Actions, Right Paw opens Quick Q&A, Right Ear changes PIN, Left Cheek opens Mock Time, Right Eye opens Admin */}
+          {/* Sitting Cartoon Bear SVG (1 Bear) — Tummy toggles Announcement + Actions, Right Paw opens Quick Q&A, Left Cheek opens Mock Time, Forehead opens Admin/Creator */}
           <motion.div
             layout
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
@@ -104,35 +108,9 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                 <circle cx="66" cy="48" r="22" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />
                 <circle cx="66" cy="48" r="11" fill="#FBCFE8" />
 
-                {/* Right Ear — Hidden Clickable Change PIN trigger */}
-                <g
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenChangePin();
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onOpenChangePin();
-                    }
-                  }}
-                  aria-label="เปลี่ยนรหัส PIN (หูขวาของน้องหมี)"
-                  className="cursor-pointer group focus:outline-none"
-                >
-                  <circle
-                    cx="154"
-                    cy="48"
-                    r="22"
-                    fill="#C68B59"
-                    stroke="#7C4D33"
-                    strokeWidth="3.5"
-                  />
-                  <circle cx="154" cy="48" r="11" fill="#FBCFE8" />
-                  {/* Generous transparent hitbox on right ear for easy tapping */}
-                  <circle cx="154" cy="48" r="24" fill="transparent" />
-                </g>
+                {/* Right Ear */}
+                <circle cx="154" cy="48" r="22" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />
+                <circle cx="154" cy="48" r="11" fill="#FBCFE8" />
 
                 {/* Sitting Body (rounded chubby torso) */}
                 <ellipse cx="110" cy="152" rx="52" ry="44" fill="#C68B59" stroke="#7C4D33" strokeWidth="3.5" />
@@ -305,9 +283,36 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
 
                 {/* Cream Snout */}
                 <ellipse cx="110" cy="97" rx="22" ry="16" fill="#FFFBEB" />
-                {/* Cute Nose */}
-                <ellipse cx="110" cy="91" rx="7.5" ry="5.5" fill="#4A2511" />
-                <ellipse cx="108" cy="89.5" rx="2" ry="1.2" fill="#FFFFFF" opacity="0.7" />
+                {/* INTERACTIVE CUTE NOSE — Opens Caregiver Bear Calendar, Clock-In/Out & Leave Forms */}
+                <g
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenCaregiverModal();
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenCaregiverModal();
+                    }
+                  }}
+                  aria-label="มุมพี่เลี้ยง: ปฏิทินน้องหมี เข้า–ออกงาน และแจ้งลางาน (จมูกน้องหมี)"
+                  className="cursor-pointer group focus:outline-none"
+                >
+                  <title>แตะจมูกน้องหมี: ปฏิทินเข้า–ออกงานพี่เลี้ยง และแจ้งลางาน</title>
+                  <ellipse
+                    cx="110"
+                    cy="91"
+                    rx="7.5"
+                    ry="5.5"
+                    fill="#4A2511"
+                    className="transition-transform duration-150 origin-[110px_91px] group-hover:scale-115 group-hover:fill-[#7C2D12]"
+                  />
+                  <ellipse cx="108" cy="89.5" rx="2" ry="1.2" fill="#FFFFFF" opacity="0.75" />
+                  {/* Generous transparent hitbox centered on nose (non-overlapping with eyes/cheeks) */}
+                  <circle cx="110" cy="91" r="14" fill="transparent" />
+                </g>
                 {/* Warm Smile */}
                 <path
                   d="M110 96.5 L110 101 M102 101 Q106 106 110 101 Q114 106 118 101"
@@ -324,19 +329,22 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                   <circle cx="86" cy="77.5" r="2.2" fill="#FFFFFF" />
                 </g>
 
-                {/* Right Eye (SECRET ADMIN TRIGGER HITBOX — invisible generous touch area) */}
+                {/* Right Eye (normal, non-trigger) */}
+                <g>
+                  <circle cx="132" cy="80" r="6.5" fill="#4A2511" />
+                  <circle cx="130" cy="77.5" r="2.2" fill="#FFFFFF" />
+                </g>
+
+                {/* Bear Forehead (SECRET ADMIN / CREATOR TRIGGER HITBOX — invisible generous touch area above eyes) */}
                 <g
                   onClick={(e) => {
                     e.stopPropagation();
                     onSecretAdminTrigger();
                   }}
                   className="cursor-default"
-                  aria-label="ดวงตาขวาของน้องหมี"
+                  aria-label="หน้าผากของน้องหมี"
                 >
-                  <circle cx="132" cy="80" r="6.5" fill="#4A2511" />
-                  <circle cx="130" cy="77.5" r="2.2" fill="#FFFFFF" />
-                  {/* Generous transparent hitbox for easy finger tap on iPad/mobile without overlapping right ear */}
-                  <circle cx="132" cy="80" r="16" fill="transparent" />
+                  <ellipse cx="110" cy="58" rx="26" ry="16" fill="transparent" />
                 </g>
 
                 {/* Birthday Cake with Age Candle on top of Bear's Head (takes priority on birthdays, clickable to decorate!) */}
@@ -380,7 +388,7 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                 animate={{ opacity: 1, x: 0, scale: 1 }}
                 exit={{ opacity: 0, x: -8, scale: 0.98 }}
                 transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="flex-1 flex flex-col justify-between gap-4 w-full"
+                className="flex-1 flex flex-col justify-center gap-4 w-full"
               >
                 {/* Top Meta Line (Live Clock with Ticking Seconds + Today's Laundry Schedule) */}
                 <div className="flex flex-col @tablet:flex-row @tablet:items-center @tablet:justify-between gap-2.5 pb-3 border-b border-[#FCE7F3]">
@@ -395,22 +403,39 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                     </span>
                   </div>
 
-                  {/* Interactive Laundry Schedule Button — full-width pill on Mobile, compact top-right on Tablet/Desktop */}
-                  <button
-                    type="button"
-                    onClick={onOpenLaundrySchedule}
-                    className={`w-full @tablet:w-auto justify-center min-h-[42px] @tablet:min-h-[38px] px-3.5 py-1.5 rounded-2xl border text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 ${
-                      laundrySchedule.type === 'male'
-                        ? 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#BFDBFE] text-[#1E40AF]'
-                        : laundrySchedule.type === 'female'
-                        ? 'bg-[#FDF2F8] hover:bg-[#FCE7F3] border-[#FBCFE8] text-[#9D174D]'
-                        : 'bg-[#FEF9C3] hover:bg-[#FEF08A] border-[#FDE047] text-[#854D0E]'
-                    }`}
-                    title="แตะเพื่อดูรายชื่อและตารางซักผ้าประจำบ้าน"
-                  >
-                    <Shirt className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{laundrySchedule.badgeText}</span>
-                  </button>
+                  {/* Right Action Cluster: Laundry Schedule (left) + Kid Extras Menu (rightmost) */}
+                  <div className="flex items-center gap-2 w-full @tablet:w-auto justify-end shrink-0">
+                    <button
+                      type="button"
+                      onClick={onOpenLaundrySchedule}
+                      className={`flex-1 @tablet:flex-none justify-center min-h-[42px] @tablet:min-h-[38px] px-3 @tablet:px-3.5 py-1.5 rounded-2xl border text-xs @tablet:text-sm font-display font-semibold inline-flex items-center gap-1.5 @tablet:gap-2 transition-colors cursor-pointer shrink-0 ${
+                        laundrySchedule.type === 'male'
+                          ? 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#BFDBFE] text-[#1E40AF]'
+                          : laundrySchedule.type === 'female'
+                          ? 'bg-[#FDF2F8] hover:bg-[#FCE7F3] border-[#FBCFE8] text-[#9D174D]'
+                          : 'bg-[#FEF9C3] hover:bg-[#FEF08A] border-[#FDE047] text-[#854D0E]'
+                      }`}
+                      title="แตะเพื่อดูรายชื่อและตารางซักผ้าประจำบ้าน"
+                    >
+                      <Shirt className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{laundrySchedule.badgeText}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onOpenKidExtras}
+                      className="justify-center min-h-[42px] @tablet:min-h-[38px] px-3.5 py-1.5 rounded-2xl border bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FDA4AF] text-[#BE123C] text-xs @tablet:text-sm font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      title="เพิ่มเติมอื่นๆ สำหรับเด็ก (แจ้งเจ็บป่วย, ของหาย, เบิกซื้อของ, ใบเสร็จ, ไซส์เสื้อผ้า, น้ำหนักส่วนสูง)"
+                    >
+                      <LayoutGrid className="w-4 h-4 shrink-0" />
+                      <span className="whitespace-nowrap">เพิ่มเติมอื่นๆ</span>
+                      {pendingKidExtrasCount > 0 && (
+                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#DB2777] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
+                          {pendingKidExtrasCount}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Speech Bubble Body */}
@@ -446,11 +471,6 @@ export const BearMascotHero: React.FC<BearMascotHeroProps> = ({
                     </p>
                   </div>
                 </div>
-
-                {/* Quiet Upcoming / Tip Line */}
-                <p className="text-xs @tablet:text-sm text-[#7C4D33] leading-relaxed">
-                  {schedule.upcomingHint}
-                </p>
               </motion.div>
             )}
           </AnimatePresence>

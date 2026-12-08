@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Check, PlusCircle, X } from 'lucide-react';
-import { TEAM_META } from '../data/initialData';
+import { isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
   ActionPermission,
+  Caregiver,
   CustomAction,
   CustomActionScheduleType,
   Member,
@@ -14,6 +15,7 @@ import { PinPad } from './PinPad';
 interface AddCustomActionModalProps {
   open: boolean;
   members: Member[];
+  caregivers?: Caregiver[];
   adminPin: string;
   skipPinCheck?: boolean;
   onClose: () => void;
@@ -29,6 +31,7 @@ const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
 export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
   open,
   members,
+  caregivers = [],
   adminPin,
   skipPinCheck = false,
   onClose,
@@ -75,17 +78,18 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
 
   useEffect(() => {
     if (!open || unlocked || pin.length !== 4) return;
-    if (pin === adminPin) {
+    const matchedCaregiver = caregivers.find((c) => c.pin === pin);
+    if (isAdminOrCreatorPin(pin, adminPin) || matchedCaregiver) {
       setUnlocked(true);
       setPin('');
       setPinError('');
     } else {
-      setPinError('รหัส PIN พี่เลี้ยงไม่ถูกต้อง');
+      setPinError('รหัส PIN พี่เลี้ยงหรือแอดมินไม่ถูกต้อง');
       setShakeKey((k) => k + 1);
       const t = window.setTimeout(() => setPin(''), 300);
       return () => window.clearTimeout(t);
     }
-  }, [pin, open, unlocked, adminPin]);
+  }, [pin, open, unlocked, adminPin, caregivers]);
 
   if (!open) return null;
 
@@ -150,7 +154,7 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
               <p className="text-xs text-[#7C4D33] truncate">
                 {unlocked
                   ? 'กำหนดชื่อ ช่วงเวลา และผู้มีสิทธิ์กดปุ่มคำสั่งใหม่'
-                  : 'กรอกรหัส PIN พี่เลี้ยง (Admin) ก่อนเพิ่มปุ่มคำสั่ง'}
+                  : 'กรอกรหัส PIN พี่เลี้ยงทุกคน (4 หลัก) หรือแอดมินก่อนเพิ่มปุ่มคำสั่ง'}
               </p>
             </div>
           </div>
@@ -177,8 +181,8 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
                 }}
                 errorMessage={pinError}
                 shakeKey={shakeKey}
-                label="ยืนยันรหัส PIN พี่เลี้ยง (Admin)"
-                helperText="เฉพาะพี่เลี้ยงเท่านั้นที่สามารถเพิ่มปุ่มคำสั่งใหม่ได้"
+                label="ยืนยันรหัส PIN พี่เลี้ยง (4 หลัก) หรือแอดมิน"
+                helperText="พี่เลี้ยงทุกคนใช้รหัส PIN ของตนเองเพื่อเพิ่มปุ่มคำสั่งใหม่ได้เลย"
               />
             </div>
           ) : (

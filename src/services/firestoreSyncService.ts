@@ -10,15 +10,25 @@ import {
   setDoc,
   updateDoc,
   Unsubscribe,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ActionPermission,
   AppSettings,
   Caregiver,
+  CaregiverLeaveRequest,
+  CaregiverLeaveStatus,
+  CaregiverLeaveType,
+  CaregiverLeaveUpdatePatch,
+  CaregiverShiftCode,
   CaregiverShiftLog,
+  CaregiverUrgentPeriod,
   CheckInLog,
   CustomAction,
+  KidExtraCategory,
+  KidExtraRecord,
+  KidExtraStatus,
   Member,
   PhoneStatus,
   TeamId,
@@ -322,6 +332,171 @@ export async function deleteCaregiverLogFromCloud(logId: string): Promise<void> 
   }
 }
 
+export async function deleteCaregiverLogsBatchFromCloud(logIds: string[]): Promise<void> {
+  if (logIds.length === 0) return;
+  const path = `households/${HOUSEHOLD_ID}/caregiverLogs`;
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < logIds.length; i += CHUNK_SIZE) {
+      const chunk = logIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((rawId) => {
+        const safeId = sanitizeId(rawId, 80);
+        batch.delete(subDocRef('caregiverLogs', safeId));
+      });
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
+export async function saveCaregiverLeaveToCloud(leave: CaregiverLeaveRequest): Promise<void> {
+  const safeId = sanitizeId(leave.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/caregiverLeaves/${safeId}`;
+  const validDates = (Array.isArray(leave.dates) ? leave.dates : [])
+    .map((d) => sanitizeDateKey(d))
+    .slice(0, 31);
+  if (validDates.length === 0) {
+    validDates.push(sanitizeDateKey(leave.startDate));
+  }
+  const sortedDates = Array.from(new Set(validDates)).sort();
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    formKind: leave.formKind === 'urgent' ? 'urgent' : 'advance',
+    caregiverId: sanitizeId(leave.caregiverId, 64),
+    caregiverNickname: clip(leave.caregiverNickname, 40, 'พี่เลี้ยง') || 'พี่เลี้ยง',
+    leaveType: [
+      'quota_30',
+      'personal',
+      'sick_cert',
+      'sick_no_cert',
+      'sudden',
+      'sick',
+      'swap_shift',
+    ].includes(leave.leaveType)
+      ? leave.leaveType
+      : 'quota_30',
+    dates: sortedDates,
+    startDate: sortedDates[0],
+    endDate: sortedDates[sortedDates.length - 1],
+    quotaDays: Math.max(0, Math.min(31, Number(leave.quotaDays) || 0)),
+    year: Math.max(2020, Math.min(2100, Math.round(Number(leave.year) || new Date().getFullYear()))),
+    noticeDays: Math.max(-365, Math.min(730, Math.round(Number(leave.noticeDays) || 0))),
+    status: ['pending', 'approved', 'admin_recorded', 'cancelled'].includes(leave.status)
+      ? leave.status
+      : 'pending',
+    createdAtIso: clip(leave.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (leave.reason && leave.reason.trim()) {
+    payload.reason = clip(leave.reason, 200);
+  }
+  if (leave.urgentPeriod && ['full_day', 'half_morning', 'from_time'].includes(leave.urgentPeriod)) {
+    payload.urgentPeriod = leave.urgentPeriod;
+  }
+  if (leave.urgentFromTime && /^[0-2][0-9]:[0-5][0-9]$/.test(leave.urgentFromTime.trim())) {
+    payload.urgentFromTime = leave.urgentFromTime.trim();
+  }
+  if (leave.replacementCaregiverId && leave.replacementCaregiverId.trim()) {
+    payload.replacementCaregiverId = clip(leave.replacementCaregiverId, 64);
+  }
+  if (leave.replacementCaregiverName && leave.replacementCaregiverName.trim()) {
+    payload.replacementCaregiverName = clip(leave.replacementCaregiverName, 60);
+  }
+  if (leave.affectedShiftCode && ['A', 'B', 'C', 'D', 'OFF'].includes(leave.affectedShiftCode)) {
+    payload.affectedShiftCode = leave.affectedShiftCode;
+  }
+  if (typeof leave.affectsNightWatch === 'boolean') {
+    payload.affectsNightWatch = leave.affectsNightWatch;
+  }
+  if (leave.updatedAtIso && leave.updatedAtIso.trim()) {
+    payload.updatedAtIso = clip(leave.updatedAtIso, 40);
+  }
+  if (leave.adminNote && leave.adminNote.trim()) {
+    payload.adminNote = clip(leave.adminNote, 200);
+  }
+
+  try {
+    await setDoc(subDocRef('caregiverLeaves', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function updateCaregiverLeaveInCloud(
+  leaveId: string,
+  patch: CaregiverLeaveUpdatePatch
+): Promise<void> {
+  const safeId = sanitizeId(leaveId, 80);
+  const path = `households/${HOUSEHOLD_ID}/caregiverLeaves/${safeId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+    updatedAtIso: clip(patch.updatedAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+  };
+  if (
+    patch.leaveType &&
+    ['quota_30', 'personal', 'sick_cert', 'sick_no_cert', 'sudden', 'sick', 'swap_shift'].includes(
+      patch.leaveType
+    )
+  ) {
+    payload.leaveType = patch.leaveType;
+  }
+  if (Array.isArray(patch.dates) && patch.dates.length > 0) {
+    const sortedDates = Array.from(
+      new Set(patch.dates.map((d) => sanitizeDateKey(d)).slice(0, 31))
+    ).sort();
+    payload.dates = sortedDates;
+    payload.startDate = sortedDates[0];
+    payload.endDate = sortedDates[sortedDates.length - 1];
+  } else {
+    if (patch.startDate) payload.startDate = sanitizeDateKey(patch.startDate);
+    if (patch.endDate) payload.endDate = sanitizeDateKey(patch.endDate);
+  }
+  if (typeof patch.quotaDays === 'number' && Number.isFinite(patch.quotaDays)) {
+    payload.quotaDays = Math.max(0, Math.min(31, patch.quotaDays));
+  }
+  if (typeof patch.year === 'number' && Number.isFinite(patch.year)) {
+    payload.year = Math.max(2020, Math.min(2100, Math.round(patch.year)));
+  }
+  if (typeof patch.noticeDays === 'number' && Number.isFinite(patch.noticeDays)) {
+    payload.noticeDays = Math.max(-365, Math.min(730, Math.round(patch.noticeDays)));
+  }
+  if (typeof patch.reason === 'string') {
+    payload.reason = clip(patch.reason, 200);
+  }
+  if (patch.status && ['pending', 'approved', 'admin_recorded', 'cancelled'].includes(patch.status)) {
+    payload.status = patch.status;
+  }
+  if (typeof patch.replacementCaregiverId === 'string') {
+    payload.replacementCaregiverId = clip(patch.replacementCaregiverId, 64);
+  }
+  if (typeof patch.replacementCaregiverName === 'string') {
+    payload.replacementCaregiverName = clip(patch.replacementCaregiverName, 60);
+  }
+  if (typeof patch.adminNote === 'string') {
+    payload.adminNote = clip(patch.adminNote, 200);
+  }
+
+  try {
+    await updateDoc(subDocRef('caregiverLeaves', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteCaregiverLeaveFromCloud(leaveId: string): Promise<void> {
+  const safeId = sanitizeId(leaveId, 80);
+  const path = `households/${HOUSEHOLD_ID}/caregiverLeaves/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('caregiverLeaves', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
 export async function savePermissionToCloud(perm: ActionPermission): Promise<void> {
   const safeId = sanitizeId(String(perm.actionId), 64);
   const path = `households/${HOUSEHOLD_ID}/permissions/${safeId}`;
@@ -334,7 +509,7 @@ export async function savePermissionToCloud(perm: ActionPermission): Promise<voi
       ? perm.verificationMode
       : 'pin';
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     actionId: safeId,
     allowedTeams,
     mode: perm.mode === 'individual' ? 'individual' : 'team',
@@ -342,6 +517,22 @@ export async function savePermissionToCloud(perm: ActionPermission): Promise<voi
     verificationMode,
     updatedAt: serverTimestamp(),
   };
+
+  if (perm.customLabel && perm.customLabel.trim()) {
+    payload.customLabel = clip(perm.customLabel, 100);
+  }
+  if (perm.customDescription && perm.customDescription.trim()) {
+    payload.customDescription = clip(perm.customDescription, 200);
+  }
+  if (perm.customStartTime && /^[0-2][0-9]:[0-5][0-9]$/.test(perm.customStartTime.trim())) {
+    payload.customStartTime = perm.customStartTime.trim();
+  }
+  if (perm.customEndTime && /^[0-2][0-9]:[0-5][0-9]$/.test(perm.customEndTime.trim())) {
+    payload.customEndTime = perm.customEndTime.trim();
+  }
+  if (perm.customTimeWindowLabel && perm.customTimeWindowLabel.trim()) {
+    payload.customTimeWindowLabel = clip(perm.customTimeWindowLabel, 80);
+  }
 
   try {
     await setDoc(subDocRef('permissions', safeId), payload);
@@ -388,6 +579,147 @@ export async function deleteCustomActionFromCloud(actionId: string): Promise<voi
   }
 }
 
+const VALID_KID_EXTRA_CATEGORIES: KidExtraCategory[] = [
+  'illness',
+  'lost_item',
+  'purchase_request',
+  'receipt',
+  'clothing_size',
+  'health_metrics',
+];
+
+export async function saveKidExtraRecordToCloud(record: KidExtraRecord): Promise<void> {
+  const safeId = sanitizeId(record.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/kidExtraRecords/${safeId}`;
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    category: VALID_KID_EXTRA_CATEGORIES.includes(record.category) ? record.category : 'illness',
+    memberId: sanitizeId(record.memberId, 64),
+    memberNickname: clip(record.memberNickname, 40, 'น้อง') || 'น้อง',
+    memberTeam: (['elder', 'senior', 'junior', 'house'] as const).includes(record.memberTeam)
+      ? record.memberTeam
+      : 'junior',
+    dateKey: sanitizeDateKey(record.dateKey),
+    timeString: sanitizeTimeHHMM(record.timeString, '07:00'),
+    title: clip(record.title, 120, 'รายการเพิ่มเติม') || 'รายการเพิ่มเติม',
+    status: record.status === 'resolved' ? 'resolved' : 'pending',
+    sheetSynced: Boolean(record.sheetSynced),
+    createdAtIso: clip(record.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (record.details && record.details.trim()) {
+    payload.details = clip(record.details, 300);
+  }
+  if (record.severity && ['low', 'medium', 'high'].includes(record.severity)) {
+    payload.severity = record.severity;
+  }
+  if (
+    typeof record.temperatureC === 'number' &&
+    Number.isFinite(record.temperatureC) &&
+    record.temperatureC >= 30 &&
+    record.temperatureC <= 45
+  ) {
+    payload.temperatureC = Math.round(record.temperatureC * 10) / 10;
+  }
+  if (record.location && record.location.trim()) {
+    payload.location = clip(record.location, 120);
+  }
+  if (
+    typeof record.amountBaht === 'number' &&
+    Number.isFinite(record.amountBaht) &&
+    record.amountBaht >= 0 &&
+    record.amountBaht <= 1000000
+  ) {
+    payload.amountBaht = Math.round(record.amountBaht * 100) / 100;
+  }
+  if (record.shirtSize && record.shirtSize.trim()) {
+    payload.shirtSize = clip(record.shirtSize, 30);
+  }
+  if (record.pantsSize && record.pantsSize.trim()) {
+    payload.pantsSize = clip(record.pantsSize, 30);
+  }
+  if (record.shoeSize && record.shoeSize.trim()) {
+    payload.shoeSize = clip(record.shoeSize, 30);
+  }
+  if (
+    typeof record.weightKg === 'number' &&
+    Number.isFinite(record.weightKg) &&
+    record.weightKg >= 0 &&
+    record.weightKg <= 250
+  ) {
+    payload.weightKg = Math.round(record.weightKg * 10) / 10;
+  }
+  if (
+    typeof record.heightCm === 'number' &&
+    Number.isFinite(record.heightCm) &&
+    record.heightCm >= 0 &&
+    record.heightCm <= 250
+  ) {
+    payload.heightCm = Math.round(record.heightCm * 10) / 10;
+  }
+  if (record.healthNote && record.healthNote.trim()) {
+    payload.healthNote = clip(record.healthNote, 300);
+  }
+  if (record.handledBy && record.handledBy.trim()) {
+    payload.handledBy = clip(record.handledBy, 40);
+  }
+  if (record.handledNote && record.handledNote.trim()) {
+    payload.handledNote = clip(record.handledNote, 200);
+  }
+
+  try {
+    await setDoc(subDocRef('kidExtraRecords', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function updateKidExtraRecordInCloud(
+  recordId: string,
+  patch: {
+    status?: KidExtraStatus;
+    handledBy?: string;
+    handledNote?: string;
+    sheetSynced?: boolean;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(recordId, 80);
+  const path = `households/${HOUSEHOLD_ID}/kidExtraRecords/${safeId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.status === 'pending' || patch.status === 'resolved') {
+    payload.status = patch.status;
+  }
+  if (typeof patch.handledBy === 'string') {
+    payload.handledBy = clip(patch.handledBy, 40);
+  }
+  if (typeof patch.handledNote === 'string') {
+    payload.handledNote = clip(patch.handledNote, 200);
+  }
+  if (typeof patch.sheetSynced === 'boolean') {
+    payload.sheetSynced = patch.sheetSynced;
+  }
+
+  try {
+    await updateDoc(subDocRef('kidExtraRecords', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteKidExtraRecordFromCloud(recordId: string): Promise<void> {
+  const safeId = sanitizeId(recordId, 80);
+  const path = `households/${HOUSEHOLD_ID}/kidExtraRecords/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('kidExtraRecords', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Real-Time Multi-Device Subscriptions (bounded, zero write-back inside callbacks)
 // ---------------------------------------------------------------------------
@@ -398,6 +730,8 @@ export interface HouseholdRealtimeHandlers {
   onCheckInLogs: (logs: CheckInLog[]) => void;
   onCaregivers: (caregivers: Caregiver[]) => void;
   onCaregiverLogs: (logs: CaregiverShiftLog[]) => void;
+  onCaregiverLeaves: (leaves: CaregiverLeaveRequest[]) => void;
+  onKidExtraRecords?: (records: KidExtraRecord[]) => void;
   onPermissions: (permissions: Record<string, ActionPermission>) => void;
   onCustomActions: (actions: CustomAction[]) => void;
   onSyncStatus?: (connected: boolean) => void;
@@ -644,6 +978,23 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
               v.verificationMode === 'camera'
                 ? v.verificationMode
                 : 'pin',
+            customLabel: typeof v.customLabel === 'string' && v.customLabel.trim() ? v.customLabel : undefined,
+            customDescription:
+              typeof v.customDescription === 'string' && v.customDescription.trim()
+                ? v.customDescription
+                : undefined,
+            customStartTime:
+              typeof v.customStartTime === 'string' && /^[0-2][0-9]:[0-5][0-9]$/.test(v.customStartTime)
+                ? v.customStartTime
+                : undefined,
+            customEndTime:
+              typeof v.customEndTime === 'string' && /^[0-2][0-9]:[0-5][0-9]$/.test(v.customEndTime)
+                ? v.customEndTime
+                : undefined,
+            customTimeWindowLabel:
+              typeof v.customTimeWindowLabel === 'string' && v.customTimeWindowLabel.trim()
+                ? v.customTimeWindowLabel
+                : undefined,
           };
         });
         handlers.onPermissions(map);
@@ -689,6 +1040,136 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
       }
     )
   );
+
+  // 8. Caregiver Leave Requests (Advance 30-day quota & Urgent 10s leaves)
+  unsubs.push(
+    onSnapshot(
+      query(subColRef('caregiverLeaves'), orderBy('createdAtIso', 'desc'), limit(200)),
+      (snap) => {
+        const leaves: CaregiverLeaveRequest[] = snap.docs.map((d) => {
+          const v = d.data();
+          const rawDates = Array.isArray(v.dates) ? v.dates.map(String) : [];
+          return {
+            id: String(v.id ?? d.id),
+            formKind: v.formKind === 'urgent' ? 'urgent' : 'advance',
+            caregiverId: String(v.caregiverId ?? ''),
+            caregiverNickname: String(v.caregiverNickname ?? ''),
+            leaveType: (
+              [
+                'quota_30',
+                'personal',
+                'sick_cert',
+                'sick_no_cert',
+                'sudden',
+                'sick',
+                'swap_shift',
+              ].includes(v.leaveType)
+                ? v.leaveType
+                : 'quota_30'
+            ) as CaregiverLeaveType,
+            dates: rawDates,
+            startDate: String(v.startDate ?? rawDates[0] ?? ''),
+            endDate: String(v.endDate ?? rawDates[rawDates.length - 1] ?? ''),
+            quotaDays: Number(v.quotaDays ?? rawDates.length),
+            year: Number(v.year ?? new Date().getFullYear()),
+            noticeDays: Number(v.noticeDays ?? 0),
+            status: (
+              ['pending', 'approved', 'admin_recorded', 'cancelled'].includes(v.status)
+                ? v.status
+                : 'pending'
+            ) as CaregiverLeaveStatus,
+            reason: typeof v.reason === 'string' ? v.reason : undefined,
+            urgentPeriod:
+              v.urgentPeriod === 'full_day' ||
+              v.urgentPeriod === 'half_morning' ||
+              v.urgentPeriod === 'from_time'
+                ? (v.urgentPeriod as CaregiverUrgentPeriod)
+                : undefined,
+            urgentFromTime: typeof v.urgentFromTime === 'string' ? v.urgentFromTime : undefined,
+            replacementCaregiverId:
+              typeof v.replacementCaregiverId === 'string' ? v.replacementCaregiverId : undefined,
+            replacementCaregiverName:
+              typeof v.replacementCaregiverName === 'string'
+                ? v.replacementCaregiverName
+                : undefined,
+            affectedShiftCode: ['A', 'B', 'C', 'D', 'OFF'].includes(v.affectedShiftCode)
+              ? (v.affectedShiftCode as CaregiverShiftCode | 'OFF')
+              : undefined,
+            affectsNightWatch:
+              typeof v.affectsNightWatch === 'boolean' ? v.affectsNightWatch : undefined,
+            createdAtIso: String(v.createdAtIso ?? ''),
+            updatedAtIso: typeof v.updatedAtIso === 'string' ? v.updatedAtIso : undefined,
+            adminNote: typeof v.adminNote === 'string' ? v.adminNote : undefined,
+          };
+        });
+        handlers.onCaregiverLeaves(leaves);
+      },
+      (err) => {
+        handleFirestoreError(
+          err,
+          OperationType.LIST,
+          `households/${HOUSEHOLD_ID}/caregiverLeaves`,
+          { rethrow: false }
+        );
+      }
+    )
+  );
+
+  // 9. Kid Extra Records (Illness, Lost items, Purchases, Receipts, Clothing/Shoe sizes, Health metrics)
+  if (handlers.onKidExtraRecords) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('kidExtraRecords'), orderBy('createdAtIso', 'desc'), limit(250)),
+        (snap) => {
+          const records: KidExtraRecord[] = snap.docs.map((d) => {
+            const v = d.data();
+            return {
+              id: String(v.id ?? d.id),
+              category: (VALID_KID_EXTRA_CATEGORIES.includes(v.category)
+                ? v.category
+                : 'illness') as KidExtraCategory,
+              memberId: String(v.memberId ?? ''),
+              memberNickname: String(v.memberNickname ?? ''),
+              memberTeam: (['elder', 'senior', 'junior', 'house'].includes(v.memberTeam)
+                ? v.memberTeam
+                : 'junior') as TeamId | 'house',
+              dateKey: String(v.dateKey ?? ''),
+              timeString: String(v.timeString ?? '00:00'),
+              title: String(v.title ?? ''),
+              details: typeof v.details === 'string' ? v.details : undefined,
+              severity:
+                v.severity === 'low' || v.severity === 'medium' || v.severity === 'high'
+                  ? v.severity
+                  : undefined,
+              temperatureC: typeof v.temperatureC === 'number' ? v.temperatureC : undefined,
+              location: typeof v.location === 'string' ? v.location : undefined,
+              amountBaht: typeof v.amountBaht === 'number' ? v.amountBaht : undefined,
+              shirtSize: typeof v.shirtSize === 'string' ? v.shirtSize : undefined,
+              pantsSize: typeof v.pantsSize === 'string' ? v.pantsSize : undefined,
+              shoeSize: typeof v.shoeSize === 'string' ? v.shoeSize : undefined,
+              weightKg: typeof v.weightKg === 'number' ? v.weightKg : undefined,
+              heightCm: typeof v.heightCm === 'number' ? v.heightCm : undefined,
+              healthNote: typeof v.healthNote === 'string' ? v.healthNote : undefined,
+              status: v.status === 'resolved' ? 'resolved' : 'pending',
+              handledBy: typeof v.handledBy === 'string' ? v.handledBy : undefined,
+              handledNote: typeof v.handledNote === 'string' ? v.handledNote : undefined,
+              sheetSynced: Boolean(v.sheetSynced),
+              createdAtIso: String(v.createdAtIso ?? ''),
+            };
+          });
+          handlers.onKidExtraRecords?.(records);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/kidExtraRecords`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
 
   return () => {
     unsubs.forEach((fn) => fn());

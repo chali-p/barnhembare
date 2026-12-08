@@ -10,6 +10,11 @@ import {
 import { INITIAL_CAREGIVERS } from '../utils/caregiverSchedule';
 
 export const ADMIN_DEFAULT_PIN = '9292';
+export const CREATOR_DEFAULT_PIN = '1629';
+
+export function isAdminOrCreatorPin(pin: string, adminPin: string): boolean {
+  return pin === adminPin || pin === CREATOR_DEFAULT_PIN;
+}
 
 export const TEAM_META: Record<
   TeamId,
@@ -256,17 +261,17 @@ export const ACTION_CATALOG: Record<BuiltInActionId, ActionDefinition> = {
     label: '🏠 กลับบ้าน + เก็บมือถือ',
     shortLabel: 'กลับบ้าน + เก็บมือถือ',
     emoji: '🏠',
-    description: 'รายงานตัวเมื่อถึงบ้านและนำมือถือฝากเก็บให้เรียบร้อย',
-    timeWindowLabel: '15:00–18:00 น.',
+    description: 'ไม่เกิน 15:00–18:30 น. · รายงานตัวเมื่อถึงบ้านและนำมือถือฝากเก็บให้เรียบร้อย',
+    timeWindowLabel: 'ไม่เกิน 15:00–18:30 น.',
     category: 'phone',
   },
   uniform_and_phone: {
     id: 'uniform_and_phone',
-    label: '👕 ตรวจชุด + รับมือถือ',
-    shortLabel: 'ตรวจชุด + รับมือถือ',
+    label: '👕 ตรวจชุด + ขอรับมือถือ',
+    shortLabel: 'ตรวจชุด + ขอรับมือถือ',
     emoji: '👕',
-    description: 'ตรวจชุดนักเรียนและสัมภาระให้เรียบร้อยก่อนรับมือถือไปใช้งาน',
-    timeWindowLabel: '18:30–20:20 น. (จ.–พฤ.)',
+    description: 'ไม่เกิน 18:30–21:00 น. · ตรวจชุดนักเรียนและสัมภาระให้เรียบร้อยก่อนขอรับมือถือไปใช้งาน',
+    timeWindowLabel: 'ไม่เกิน 18:30–21:00 น. (จ.–พฤ.)',
     category: 'phone',
   },
   cartoon_register: {
@@ -290,11 +295,11 @@ export const ACTION_CATALOG: Record<BuiltInActionId, ActionDefinition> = {
   },
   homework_extend: {
     id: 'homework_extend',
-    label: '📝 ขอขยายเวลาทำการบ้าน (คืน 22:45 น.)',
+    label: '📝 ลงทะเบียนขอขยายเวลาทำการบ้าน (คืนไม่เกิน 22:45 น.)',
     shortLabel: 'ขอขยายเวลา 22:45 น.',
     emoji: '📝',
-    description: 'ขออนุญาตใช้มือถือช่วยทำการบ้านและส่งคืนภายในเวลา 22:45 น.',
-    timeWindowLabel: '20:30–20:45 น.',
+    description: 'ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+    timeWindowLabel: 'ไม่เกิน 20:30–20:45 น. (ทุกวัน ยกเว้นวันฟรีเดย์)',
     category: 'routine',
   },
   bedtime_return: {
@@ -302,8 +307,8 @@ export const ACTION_CATALOG: Record<BuiltInActionId, ActionDefinition> = {
     label: '🌙 คืนมือถือ & เข้านอน',
     shortLabel: 'คืนมือถือ & เข้านอน',
     emoji: '🌙',
-    description: 'ส่งคืนมือถือก่อน 21:00 น. (หรือ 22:45 น. กรณีขอขยายเวลา) ห้ามนำเข้าห้องนอนเด็ดขาด',
-    timeWindowLabel: 'ก่อน 21:00 น. / 22:45 น.',
+    description: 'ส่งคืนมือถือไม่เกิน 22:45 น. ห้ามนำเข้าห้องนอนเด็ดขาด',
+    timeWindowLabel: 'ไม่เกิน 22:45 น.',
     category: 'phone',
   },
   sunday_wakeup: {
@@ -330,8 +335,8 @@ export const ACTION_CATALOG: Record<BuiltInActionId, ActionDefinition> = {
     label: '🌙 เก็บมือถือ & เข้านอน',
     shortLabel: 'เก็บมือถือ & เข้านอน',
     emoji: '🌙',
-    description: 'คืนมือถือก่อน 21:00 น. ทุกคน (งดขอขยายเวลาในคืนก่อนเปิดเรียน)',
-    timeWindowLabel: 'ก่อน 21:00 น.',
+    description: 'ส่งคืนมือถือไม่เกิน 22:45 น. ห้ามนำเข้าห้องนอนเด็ดขาด',
+    timeWindowLabel: 'ไม่เกิน 22:45 น.',
     category: 'phone',
   },
   holiday_phone: {
@@ -396,7 +401,7 @@ export const INITIAL_FAQ_ITEMS: FaqItem[] = [
     id: 'faq-1',
     question: 'คืนมือถือกี่โมง?',
     answer:
-      'เวลาปกติต้องคืนมือถือก่อน 21:00 น. นะ แต่ถ้าขอขยายเวลาทำการบ้านก่อน 20:45 น. จะคืนได้ถึง 22:45 น. (ยกเว้นคืนวันอาทิตย์และคืนก่อนเปิดเรียน ต้องคืน 21:00 น. ทุกคนจ้า)',
+      'ทุกวัน (ยกเว้นวันฟรีเดย์) ลงทะเบียนขอขยายเวลาทำการบ้านได้ไม่เกิน 20:30–20:45 น. และส่งคืนมือถือไม่เกิน 22:45 น. จ้า (ห้ามนำมือถือเข้าห้องนอนเด็ดขาด)',
     keywords: ['คืนมือถือ', 'กี่โมง', 'เข้านอน'],
     isPopular: true,
   },
@@ -436,6 +441,8 @@ export function createInitialAppState(): AppStateData {
     faqItems: INITIAL_FAQ_ITEMS.map((f) => ({ ...f })),
     caregivers: INITIAL_CAREGIVERS.map((c) => ({ ...c })),
     caregiverLogs: [],
+    caregiverLeaves: [],
+    kidExtraRecords: [],
     settings: {
       dayMode: 'auto',
       holidaySubMode: 'with_caretaker',

@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
+import { CREATOR_DEFAULT_PIN } from '../data/initialData';
 import { PinPad } from './PinPad';
+
+export type AdminAccountRole = 'admin' | 'creator';
 
 interface AdminPinModalProps {
   open: boolean;
   adminPin: string;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (role: AdminAccountRole) => void;
 }
 
 export const AdminPinModal: React.FC<AdminPinModalProps> = ({
@@ -28,11 +31,14 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
   useEffect(() => {
     if (!open || pin.length !== 4) return;
-    if (pin === adminPin) {
-      onSuccess();
+    if (pin === CREATOR_DEFAULT_PIN) {
+      onSuccess('creator');
+      setPin('');
+    } else if (pin === adminPin) {
+      onSuccess('admin');
       setPin('');
     } else {
-      setError('รหัส PIN ผู้ดูแลระบบไม่ถูกต้อง');
+      setError('รหัส PIN ผู้จัดการไม่ถูกต้อง');
       setShakeKey((k) => k + 1);
       const t = window.setTimeout(() => setPin(''), 300);
       return () => window.clearTimeout(t);
@@ -53,7 +59,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <ShieldCheck className="w-5 h-5 text-[#DB2777] shrink-0" />
             <h2 id="admin-pin-title" className="font-display font-bold text-base text-[#4A2511] truncate">
-              เข้าสู่ระบบผู้ดูแล (พี่เลี้ยง)
+              เข้าสู่ระบบผู้ดูแล
             </h2>
           </div>
           <button
@@ -75,7 +81,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
             }}
             errorMessage={error}
             shakeKey={shakeKey}
-            label="กรอกรหัส PIN ของ Admin"
+            label="กรอกรหัส PIN ของผู้จัดการ"
             helperText="สำหรับตั้งค่าสิทธิ์ปุ่ม สมาชิก โหมดวัน และดูรายงาน"
           />
         </div>

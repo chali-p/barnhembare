@@ -21,8 +21,11 @@ import {
   buildSpreadsheetUrl,
   isValidAppsScriptWebhookUrl,
   parseSpreadsheetIdFromInput,
+  SHEET_TAB_CAREGIVER_LEAVES,
   SHEET_TAB_CAREGIVERS,
+  SHEET_TAB_KID_EXTRAS,
   SHEET_TAB_KIDS,
+  SHEET_TAB_UNIFIED,
 } from '../services/googleSheetsService';
 
 interface GoogleSignInButtonProps {
@@ -175,9 +178,12 @@ interface GoogleSheetsManagerCardProps {
   hasZeroLoginWebhook: boolean;
   sharedSheetViewUrl: string;
   unsyncedKidCount: number;
+  unsyncedKidExtrasCount?: number;
   unsyncedCaregiverCount: number;
   totalKidCount: number;
+  totalKidExtrasCount?: number;
   totalCaregiverCount: number;
+  totalCaregiverLeavesCount?: number;
   sheetStatusMessage: { type: 'success' | 'error'; text: string } | null;
   onGoogleSignIn: () => void;
   onGoogleSignOut: () => void;
@@ -190,7 +196,9 @@ interface GoogleSheetsManagerCardProps {
   onTestSharedWebhook: (webhookUrl?: string) => Promise<void>;
   onRequestCreateSheet: (customTitle: string) => void;
   onRequestSyncKids: (onlyUnsynced: boolean) => void;
+  onRequestSyncKidExtras?: (onlyUnsynced: boolean) => void;
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
+  onRequestSyncCaregiverLeaves?: () => void;
   onRequestSyncBoth: () => void;
 }
 
@@ -202,9 +210,12 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
   hasZeroLoginWebhook,
   sharedSheetViewUrl,
   unsyncedKidCount,
+  unsyncedKidExtrasCount = 0,
   unsyncedCaregiverCount,
   totalKidCount,
+  totalKidExtrasCount = 0,
   totalCaregiverCount,
+  totalCaregiverLeavesCount = 0,
   sheetStatusMessage,
   onGoogleSignIn,
   onGoogleSignOut,
@@ -213,7 +224,9 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
   onTestSharedWebhook,
   onRequestCreateSheet,
   onRequestSyncKids,
+  onRequestSyncKidExtras,
   onRequestSyncCaregivers,
+  onRequestSyncCaregiverLeaves,
   onRequestSyncBoth,
 }) => {
   const [webhookDraft, setWebhookDraft] = useState(settings.googleSheetWebhookUrl);
@@ -223,8 +236,17 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
   const [isTestingWebhook, setIsTestingWebhook] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [showOAuthOption, setShowOAuthOption] = useState(false);
-  const [newSheetTitle, setNewSheetTitle] = useState('บ้านน้องหมี — บันทึกเวลาเด็กและพี่เลี้ยง');
+  const [newSheetTitle, setNewSheetTitle] = useState('บ้านน้องหมี — รวมทุกรายการเด็กและพี่เลี้ยง');
   const [linkInput, setLinkInput] = useState(settings.googleSheetId);
+
+  const totalAllRecords =
+    totalKidCount + totalKidExtrasCount + totalCaregiverCount + totalCaregiverLeavesCount;
+
+  useEffect(() => {
+    if (settings.googleSheetWebhookUrl && !webhookDraft) {
+      setWebhookDraft(settings.googleSheetWebhookUrl);
+    }
+  }, [settings.googleSheetWebhookUrl, webhookDraft]);
 
   useEffect(() => {
     if (sharedSheetViewUrl && !viewUrlDraft) {
@@ -288,10 +310,10 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
         <div className="min-w-0">
           <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
             <Zap className="w-5 h-5 text-[#16A34A] shrink-0" />
-            <span>ส่ง Google Sheet อัตโนมัติ (ไม่ต้องล็อกอิน Gmail)</span>
+            <span>Google Sheet กลางไฟล์เดียว — รวมทุกรายการเด็กและพี่เลี้ยง</span>
           </h2>
-          <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5">
-            แอดมินตั้งค่าเพียงครั้งเดียวในหน้านี้ → มือถือของพี่เลี้ยงทุกคนและแท็บเล็ตเด็กจะส่งข้อมูลเข้าไฟล์ Google Sheet กลางไฟล์เดียวกันทันทีอัตโนมัติ (แยกแท็บ <strong>{SHEET_TAB_KIDS}</strong> และ <strong>{SHEET_TAB_CAREGIVERS}</strong> ให้อัตโนมัติ)
+          <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5 leading-relaxed">
+            รวบรวมเช็คอินเด็ก · เพิ่มเติมเด็ก 6 หมวด · เข้า–ออกงานพี่เลี้ยง · แจ้งลางานพี่เลี้ยง ไว้ในไฟล์ Google Sheet เดียวกันทั้งหมด มีแท็บหลัก <strong>{SHEET_TAB_UNIFIED}</strong> ที่ดูทุกอย่างจบในแผ่นเดียว พร้อมแท็บแยกหมวดให้อัตโนมัติ
           </p>
         </div>
 
@@ -301,6 +323,30 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
             <span>เชื่อมต่อทุกเครื่องแล้ว</span>
           </span>
         )}
+      </div>
+
+      {/* Visual Overview of the 5 Tabs inside 1 Single Google Sheet */}
+      <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 text-xs text-[#475569] space-y-1.5">
+        <div className="font-display font-bold text-[#1E293B]">
+          โครงสร้าง 5 แท็บในไฟล์ Google Sheet เดียวกัน:
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <span className="px-2.5 py-1 rounded-lg bg-[#DCFCE7] border border-[#86EFAC] text-[#14532D] font-semibold">
+            1. {SHEET_TAB_UNIFIED} (แผ่นเดียวรวมทุกอย่าง)
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] text-[#4A2511]">
+            2. {SHEET_TAB_KIDS}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] text-[#4A2511]">
+            3. {SHEET_TAB_KID_EXTRAS}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] text-[#4A2511]">
+            4. {SHEET_TAB_CAREGIVERS}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-[#E2E8F0] text-[#4A2511]">
+            5. {SHEET_TAB_CAREGIVER_LEAVES}
+          </span>
+        </div>
       </div>
 
       {sheetStatusMessage && (
@@ -316,16 +362,16 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
         </div>
       )}
 
-      {/* ACTIVE ZERO-LOGIN STATUS & 1-TAP SYNC */}
+      {/* ACTIVE ZERO-LOGIN STATUS & 1-TAP UNIFIED SYNC */}
       {hasZeroLoginWebhook && (
         <div className="rounded-2xl bg-[#F0FDF4] border-2 border-[#86EFAC] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-display font-bold text-sm text-[#14532D]">
-                เปิดโหมดส่งอัตโนมัติทุกเครื่องเรียบร้อยแล้ว
+                เปิดโหมดส่งอัตโนมัติเข้า Sheet เดียวกันเรียบร้อยแล้ว
               </div>
               <p className="text-xs text-[#166534] mt-0.5">
-                ทุกครั้งที่เด็กเช็คอินหรือพี่เลี้ยงกดเข้า–ออกงาน ระบบจะส่งข้อมูลเข้า Google Sheet ทันทีโดยไม่ต้องล็อกอิน Gmail
+                ทุกเช็คอินเด็ก บันทึกเพิ่มเติม เข้า–ออกงาน และแจ้งลางาน จะถูกส่งเข้าแท็บรวม &quot;{SHEET_TAB_UNIFIED}&quot; และแท็บย่อยในไฟล์เดียวกันทันที
               </p>
             </div>
 
@@ -355,40 +401,68 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
                 onClick={() => setIsEditingWebhook((prev) => !prev)}
                 className="min-h-[38px] px-3 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#BBF7D0] text-[#7C4D33] text-xs font-semibold cursor-pointer"
               >
-                {isEditingWebhook ? 'ซ่อนตั้งค่า' : 'แก้ลิงก์'}
+                {isEditingWebhook ? 'ซ่อนตั้งค่า / โค้ด v3' : 'แก้ลิงก์ / อัปเดตโค้ด v3'}
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 @tablet:grid-cols-3 gap-2 pt-2 border-t border-[#BBF7D0]">
+          {/* Primary 1-tap Consolidate/Migrate All Button */}
+          <div className="pt-2 border-t border-[#BBF7D0] space-y-2">
             <button
               type="button"
               onClick={onRequestSyncBoth}
-              className="min-h-[42px] px-3 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-display font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full min-h-[44px] px-4 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Send className="w-3.5 h-3.5 shrink-0" />
-              <span>ส่งข้อมูลค้างทั้งหมด ({unsyncedKidCount + unsyncedCaregiverCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onRequestSyncKids(unsyncedKidCount > 0)}
-              className="min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#DB2777]" />
+              <Send className="w-4 h-4 shrink-0" />
               <span>
-                ส่งบันทึกเด็ก ({unsyncedKidCount > 0 ? `ใหม่ ${unsyncedKidCount}` : `ทั้งหมด ${totalKidCount}`})
+                รวบรวม/ย้ายข้อมูลทั้งหมดเข้า Sheet เดียวกัน ({totalAllRecords} รายการ · ไม่ซ้ำแถว)
               </span>
             </button>
-            <button
-              type="button"
-              onClick={() => onRequestSyncCaregivers(unsyncedCaregiverCount > 0)}
-              className="min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#FFFBEB] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#B45309]" />
-              <span>
-                ส่งบันทึกพี่เลี้ยง ({unsyncedCaregiverCount > 0 ? `ใหม่ ${unsyncedCaregiverCount}` : `ทั้งหมด ${totalCaregiverCount}`})
-              </span>
-            </button>
+
+            <div className="grid grid-cols-2 @desktop:grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => onRequestSyncKids(unsyncedKidCount > 0)}
+                className="min-h-[40px] px-2.5 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#DB2777]" />
+                <span className="truncate">
+                  เช็คอินเด็ก ({unsyncedKidCount > 0 ? `ใหม่ ${unsyncedKidCount}` : totalKidCount})
+                </span>
+              </button>
+              {onRequestSyncKidExtras && (
+                <button
+                  type="button"
+                  onClick={() => onRequestSyncKidExtras(unsyncedKidExtrasCount > 0)}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#9333EA]" />
+                  <span className="truncate">
+                    เพิ่มเติมเด็ก ({unsyncedKidExtrasCount > 0 ? `ใหม่ ${unsyncedKidExtrasCount}` : totalKidExtrasCount})
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRequestSyncCaregivers(unsyncedCaregiverCount > 0)}
+                className="min-h-[40px] px-2.5 rounded-xl bg-white hover:bg-[#FFFBEB] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#B45309]" />
+                <span className="truncate">
+                  เข้า–ออกงาน ({unsyncedCaregiverCount > 0 ? `ใหม่ ${unsyncedCaregiverCount}` : totalCaregiverCount})
+                </span>
+              </button>
+              {onRequestSyncCaregiverLeaves && (
+                <button
+                  type="button"
+                  onClick={onRequestSyncCaregiverLeaves}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-white hover:bg-[#FFFBEB] border border-[#86EFAC] text-[#14532D] font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-[#0284C7]" />
+                  <span className="truncate">แจ้งลางาน ({totalCaregiverLeavesCount})</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -397,16 +471,16 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
       {(!hasZeroLoginWebhook || isEditingWebhook) && (
         <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FCD34D] p-4 space-y-4">
           <div className="font-display font-bold text-sm text-[#4A2511]">
-            วิธีตั้งค่าส่งอัตโนมัติ (ทำครั้งเดียว 3 ขั้นตอน · ใช้ได้ทุกมือถือไม่ต้องล็อกอิน Gmail)
+            วิธีตั้งค่า / อัปเดตเป็น Google Sheet รวมไฟล์เดียว (ทำครั้งเดียว 3 ขั้นตอน · ใช้ได้ทุกเครื่อง)
           </div>
 
           <div className="grid grid-cols-1 @desktop:grid-cols-3 gap-3 text-xs text-[#5C321A]">
             {/* Step 1 */}
             <div className="rounded-2xl bg-white border border-[#FDE68A] p-3.5 flex flex-col justify-between gap-2.5">
               <div className="space-y-1">
-                <div className="font-display font-bold text-[#B45309]">ขั้นที่ 1 · เปิดไฟล์ Google Sheet</div>
+                <div className="font-display font-bold text-[#B45309]">ขั้นที่ 1 · เปิดไฟล์ Google Sheet กลาง</div>
                 <p className="leading-relaxed">
-                  เปิดไฟล์ Google Sheet ที่อยากเก็บข้อมูล หรือกดปุ่มด้านล่างเพื่อสร้างไฟล์ใหม่ทันที (ไม่ต้องตั้งแท็บเอง ระบบสร้าง 2 แท็บให้เอง)
+                  ใช้ไฟล์ Google Sheet เดิมที่เชื่อมไว้แล้ว หรือสร้างไฟล์ใหม่ 1 ไฟล์ (ไม่ต้องสร้างแท็บเอง ระบบสร้างครบทั้ง 5 แท็บให้โดยอัตโนมัติ)
                 </p>
               </div>
               <a
@@ -424,10 +498,10 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
             {/* Step 2 */}
             <div className="rounded-2xl bg-white border border-[#FDE68A] p-3.5 flex flex-col justify-between gap-2.5">
               <div className="space-y-1">
-                <div className="font-display font-bold text-[#B45309]">ขั้นที่ 2 · วางโค้ดใน Apps Script</div>
+                <div className="font-display font-bold text-[#B45309]">ขั้นที่ 2 · วางโค้ด Apps Script v3 (รวมทุกอย่าง + รูปภาพ)</div>
                 <p className="leading-relaxed">
-                  ในไฟล์ Sheet กดเมนู <strong>ส่วนขยาย (Extensions) → Apps Script</strong> → ลบของเก่าแล้ววางโค้ดนี้ → กด{' '}
-                  <strong>ทำให้ใช้งานได้ (Deploy) → เว็บแอป → ทุกคน (Anyone)</strong> แล้วคัดลอกลิงก์ที่ได้
+                  ในไฟล์ Sheet กดเมนู <strong>ส่วนขยาย (Extensions) → Apps Script</strong> → ลบของเก่าแล้ววางโค้ด v3 นี้ → กด{' '}
+                  <strong>ทำให้ใช้งานได้ (Deploy) → เว็บแอป → ทุกคน (Anyone)</strong> (หรือ Manage deployments → เวอร์ชันใหม่) ระบบจะรวมทุกอย่างลง <strong>{SHEET_TAB_UNIFIED}</strong> พร้อมลิงก์รูปภาพใน Google Drive อัตโนมัติ
                 </p>
               </div>
               <button
@@ -440,15 +514,15 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedScript ? 'คัดลอกโค้ดแล้ว!' : 'คัดลอกโค้ด Apps Script'}</span>
+                <span>{copiedScript ? 'คัดลอกโค้ด v3 แล้ว!' : 'คัดลอกโค้ด Apps Script v3 (รวมไฟล์เดียว)'}</span>
               </button>
             </div>
 
             {/* Step 3 */}
             <div className="rounded-2xl bg-white border border-[#FDE68A] p-3.5 space-y-2">
-              <div className="font-display font-bold text-[#B45309]">ขั้นที่ 3 · วางลิงก์แล้วกดบันทึก</div>
+              <div className="font-display font-bold text-[#B45309]">ขั้นที่ 3 · วางลิงก์แล้วกดรวบรวมข้อมูล</div>
               <p className="leading-relaxed">
-                นำลิงก์เว็บแอปที่ลงท้ายด้วย <code className="font-mono text-[#92400E]">/exec</code> มาวางในช่องด้านล่างแล้วกดบันทึก มือถือพี่เลี้ยงทุกเครื่องจะส่งข้อมูลเข้า Sheet เดียวกันทันที!
+                วางลิงก์เว็บแอปที่ลงท้ายด้วย <code className="font-mono text-[#92400E]">/exec</code> ด้านล่างแล้วกดบันทึก จากนั้นกดปุ่ม <strong>รวบรวม/ย้ายข้อมูลทั้งหมดเข้า Sheet เดียวกัน</strong> ได้เลยค่ะ
               </p>
             </div>
           </div>
@@ -536,7 +610,7 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
           <div className="mt-3 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-[#475569]">
-                เหมาะสำหรับแอดมินที่ต้องการสร้างไฟล์ Google Sheet 2 แท็บให้อัตโนมัติด้วยบัญชี Google โดยตรง
+                เหมาะสำหรับแอดมินที่ต้องการสร้างไฟล์ Google Sheet รวม 5 แท็บให้อัตโนมัติด้วยบัญชี Google โดยตรง
               </p>
               {isGoogleConnected ? (
                 <div className="flex items-center gap-2">
@@ -580,7 +654,7 @@ export const GoogleSheetsManagerCard: React.FC<GoogleSheetsManagerCardProps> = (
                   className="w-full min-h-[38px] px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>สร้างไฟล์ Google Sheet 2 แท็บ</span>
+                  <span>สร้างไฟล์ Google Sheet รวม 5 แท็บในไฟล์เดียว</span>
                 </button>
               </div>
 

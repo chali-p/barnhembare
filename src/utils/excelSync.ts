@@ -747,6 +747,8 @@ export function applyParsedExcelImport(
     faqItems: nextFaqItems,
     caregivers: current.caregivers,
     caregiverLogs: nextCaregiverLogs,
+    caregiverLeaves: current.caregiverLeaves,
+    kidExtraRecords: current.kidExtraRecords,
     settings: nextSettings,
   };
 }
