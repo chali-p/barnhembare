@@ -15,7 +15,9 @@ import { ACTION_CATALOG, CREATOR_DEFAULT_PIN, isAdminOrCreatorPin, TEAM_META } f
 import {
   ActionDefinition,
   ActionId,
+  ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   BuiltInActionId,
   Caregiver,
   CustomAction,
@@ -24,7 +26,17 @@ import {
   TeamId,
   VerificationMode,
 } from '../types/routine';
-import { BUILTIN_DEFAULT_TIME_WINDOWS } from '../utils/scheduleEngine';
+import {
+  BUILTIN_DEFAULT_FINE_CONFIG,
+  BUILTIN_DEFAULT_SCHEDULE_DAYS,
+  BUILTIN_DEFAULT_TIME_WINDOWS,
+  getBuiltInDefaultDayRuleNote,
+  getCustomActionDefaultScheduleDays,
+  resolveActionPenaltyType,
+  resolveBuiltInFineConfig,
+} from '../utils/scheduleEngine';
+import { ActionDaySelector } from './ActionDaySelector';
+import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
 interface ActionPermissionModalProps {
@@ -69,6 +81,14 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
   const [editEndTime, setEditEndTime] = useState('20:00');
   const [editTimeWindowLabel, setEditTimeWindowLabel] = useState('');
   const [editScheduleType, setEditScheduleType] = useState<CustomActionScheduleType>('everyday');
+  const [editScheduleDays, setEditScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(
+    undefined
+  );
+  const [editFineEnabled, setEditFineEnabled] = useState(false);
+  const [editPenaltyType, setEditPenaltyType] = useState<ActionPenaltyType>('none');
+  const [editFineStartTime, setEditFineStartTime] = useState('07:21');
+  const [editFinePerMinute, setEditFinePerMinute] = useState(5);
+  const [editFineCap, setEditFineCap] = useState(0);
   const [editDetailsMsg, setEditDetailsMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
@@ -116,7 +136,14 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
       setEditStartTime(ca?.startTime ?? '08:00');
       setEditEndTime(ca?.endTime ?? '20:00');
       setEditScheduleType(ca?.scheduleType ?? 'everyday');
+      setEditScheduleDays(ca?.scheduleDays);
       setEditTimeWindowLabel('');
+      const pType = resolveActionPenaltyType(ca?.fineEnabled, ca?.penaltyType);
+      setEditFineEnabled(pType !== 'none');
+      setEditPenaltyType(pType);
+      setEditFineStartTime(ca?.fineStartTime || ca?.endTime || '20:00');
+      setEditFinePerMinute(ca?.finePerMinute ?? 5);
+      setEditFineCap(ca?.fineCap ?? 0);
     } else {
       const builtInId = action.id as BuiltInActionId;
       const base = ACTION_CATALOG[builtInId];
@@ -124,6 +151,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
         startTime: '08:00',
         endTime: '20:00',
       };
+      const resolvedFine = resolveBuiltInFineConfig(builtInId, permission);
       setEditLabel(permission.customLabel || base?.label || action.label);
       setEditDescription(permission.customDescription || base?.description || action.description);
       setEditStartTime(permission.customStartTime || defaultTimes.startTime);
@@ -131,6 +159,12 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
       setEditTimeWindowLabel(
         permission.customTimeWindowLabel || base?.timeWindowLabel || action.timeWindowLabel
       );
+      setEditScheduleDays(permission.customScheduleDays);
+      setEditFineEnabled(resolvedFine.enabled);
+      setEditPenaltyType(resolvedFine.penaltyType);
+      setEditFineStartTime(resolvedFine.startTime);
+      setEditFinePerMinute(resolvedFine.perMinute);
+      setEditFineCap(resolvedFine.cap);
     }
     setShowEditDetails(true);
   };
@@ -140,6 +174,9 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
     const trimmedDesc = editDescription.trim();
     const start = editStartTime.trim();
     const end = editEndTime.trim();
+    const fineStart = editFineStartTime.trim();
+    const finePerMin = Math.min(500, Math.max(1, Math.round(editFinePerMinute || 5)));
+    const fineCap = Math.min(5000, Math.max(0, Math.round(editFineCap || 0)));
 
     if (!trimmedLabel) {
       setEditDetailsMsg({ type: 'err', text: 'กรุณากรอกชื่อปุ่มคำสั่ง' });
@@ -147,6 +184,10 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
     }
     if (!/^[0-2][0-9]:[0-5][0-9]$/.test(start) || !/^[0-2][0-9]:[0-5][0-9]$/.test(end)) {
       setEditDetailsMsg({ type: 'err', text: 'กรุณาระบุเวลาเริ่มและเวลาปิดให้ถูกต้อง' });
+      return;
+    }
+    if (editPenaltyType !== 'none' && !/^[0-2][0-9]:[0-5][0-9]$/.test(fineStart)) {
+      setEditDetailsMsg({ type: 'err', text: 'กรุณาระบุเวลาเริ่มบทลงโทษให้ถูกต้อง (เช่น 07:21)' });
       return;
     }
 
@@ -160,12 +201,19 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
           startTime: start,
           endTime: end,
           scheduleType: editScheduleType,
+          scheduleDays: editScheduleDays,
+          fineEnabled: editPenaltyType !== 'none',
+          penaltyType: editPenaltyType,
+          fineStartTime: fineStart,
+          finePerMinute: finePerMin,
+          fineCap,
         });
       }
     } else {
       const builtInId = action.id as BuiltInActionId;
       const base = ACTION_CATALOG[builtInId];
       const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId];
+      const defaultFine = BUILTIN_DEFAULT_FINE_CONFIG[builtInId];
       const trimmedTimeLabel = editTimeWindowLabel.trim();
       const timesChanged =
         defaultTimes && (start !== defaultTimes.startTime || end !== defaultTimes.endTime);
@@ -176,6 +224,13 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
           ? `${start}–${end} น.`
           : undefined;
 
+      const fineChanged =
+        defaultFine &&
+        (editPenaltyType !== defaultFine.penaltyType ||
+          fineStart !== defaultFine.startTime ||
+          finePerMin !== defaultFine.perMinute ||
+          fineCap !== defaultFine.cap);
+
       onUpdatePermission(builtInId, {
         ...permission,
         customLabel: trimmedLabel !== base?.label ? trimmedLabel.slice(0, 100) : undefined,
@@ -184,10 +239,19 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
+        customScheduleDays: editScheduleDays,
+        customFineEnabled: fineChanged ? editPenaltyType !== 'none' : undefined,
+        customPenaltyType: fineChanged ? editPenaltyType : undefined,
+        customFineStartTime: fineChanged ? fineStart : undefined,
+        customFinePerMinute: fineChanged ? finePerMin : undefined,
+        customFineCap: fineChanged ? fineCap : undefined,
       });
     }
 
-    setEditDetailsMsg({ type: 'ok', text: 'บันทึกข้อความและช่วงเวลาเรียบร้อยแล้ว' });
+    setEditDetailsMsg({
+      type: 'ok',
+      text: 'บันทึกข้อความ ช่วงเวลา วันที่เปิดใช้งาน และบทลงโทษเรียบร้อยแล้ว',
+    });
     setShowEditDetails(false);
   };
 
@@ -334,6 +398,12 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                       <span>แก้ไขข้อความและช่วงเวลาของปุ่ม</span>
                     </p>
                     <p className="text-[11px] text-[#7C4D33] mt-0.5 truncate">
+                      {action.scheduleDaysLabel ? `เฉพาะวัน: ${action.scheduleDaysLabel} · ` : ''}
+                      {action.fineConfig?.enabled
+                        ? action.fineConfig.penaltyType === 'free_day'
+                          ? `หักฟรีเดย์ ${action.fineConfig.startTime} น. · `
+                          : `ปรับสาย ${action.fineConfig.startTime} น. · `
+                        : ''}
                       {action.timeWindowLabel} · {action.description}
                     </p>
                   </div>
@@ -424,10 +494,44 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                       </div>
                     </div>
 
+                    <ActionDaySelector
+                      value={editScheduleDays}
+                      defaultDays={
+                        action.isCustom
+                          ? getCustomActionDefaultScheduleDays(editScheduleType)
+                          : BUILTIN_DEFAULT_SCHEDULE_DAYS[action.id as BuiltInActionId] ?? []
+                      }
+                      defaultHint={action.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
+                      systemRuleNote={
+                        action.isCustom
+                          ? undefined
+                          : getBuiltInDefaultDayRuleNote(action.id as BuiltInActionId)
+                      }
+                      onChange={setEditScheduleDays}
+                    />
+
+                    <ActionFineSelector
+                      enabled={editFineEnabled}
+                      penaltyType={editPenaltyType}
+                      fineStartTime={editFineStartTime}
+                      perMinute={editFinePerMinute}
+                      cap={editFineCap}
+                      buttonStartTime={editStartTime}
+                      buttonEndTime={editEndTime}
+                      isAlwaysAvailable={action.isCustom && editScheduleType === 'always'}
+                      onChange={(next) => {
+                        setEditFineEnabled(next.enabled);
+                        setEditPenaltyType(next.penaltyType);
+                        setEditFineStartTime(next.fineStartTime);
+                        setEditFinePerMinute(next.perMinute);
+                        setEditFineCap(next.cap);
+                      }}
+                    />
+
                     {action.isCustom ? (
                       <div>
                         <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                          วันแสดงผลปุ่ม
+                          รูปแบบการแสดงเวลา
                         </label>
                         <select
                           value={editScheduleType}
@@ -468,7 +572,13 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                             permission.customDescription ||
                             permission.customStartTime ||
                             permission.customEndTime ||
-                            permission.customTimeWindowLabel) && (
+                            permission.customTimeWindowLabel ||
+                            Array.isArray(permission.customScheduleDays) ||
+                            permission.customFineEnabled !== undefined ||
+                            permission.customPenaltyType !== undefined ||
+                            permission.customFineStartTime ||
+                            permission.customFinePerMinute !== undefined ||
+                            permission.customFineCap !== undefined) && (
                             <button
                               type="button"
                               onClick={handleResetBuiltIn}

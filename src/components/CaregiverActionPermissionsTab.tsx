@@ -18,7 +18,9 @@ import { ACTION_CATALOG, CREATOR_DEFAULT_PIN, isAdminOrCreatorPin, TEAM_META } f
 import {
   ActionDefinition,
   ActionId,
+  ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   BuiltInActionId,
   Caregiver,
   CustomAction,
@@ -28,10 +30,18 @@ import {
   VerificationMode,
 } from '../types/routine';
 import {
+  BUILTIN_DEFAULT_FINE_CONFIG,
+  BUILTIN_DEFAULT_SCHEDULE_DAYS,
   BUILTIN_DEFAULT_TIME_WINDOWS,
   customActionToDefinition,
+  getBuiltInDefaultDayRuleNote,
+  getCustomActionDefaultScheduleDays,
   resolveActionDefinition,
+  resolveActionPenaltyType,
+  resolveBuiltInFineConfig,
 } from '../utils/scheduleEngine';
+import { ActionDaySelector } from './ActionDaySelector';
+import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
 interface CaregiverActionPermissionsTabProps {
@@ -86,6 +96,14 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   const [editEndTime, setEditEndTime] = useState('20:00');
   const [editTimeWindowLabel, setEditTimeWindowLabel] = useState('');
   const [editScheduleType, setEditScheduleType] = useState<CustomActionScheduleType>('everyday');
+  const [editScheduleDays, setEditScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(
+    undefined
+  );
+  const [editFineEnabled, setEditFineEnabled] = useState(false);
+  const [editPenaltyType, setEditPenaltyType] = useState<ActionPenaltyType>('none');
+  const [editFineStartTime, setEditFineStartTime] = useState('07:21');
+  const [editFinePerMinute, setEditFinePerMinute] = useState(5);
+  const [editFineCap, setEditFineCap] = useState(0);
   const [editError, setEditError] = useState('');
   const [confirmDeleteActionId, setConfirmDeleteActionId] = useState<ActionId | null>(null);
 
@@ -193,7 +211,14 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
       setEditStartTime(ca.startTime);
       setEditEndTime(ca.endTime);
       setEditScheduleType(ca.scheduleType);
+      setEditScheduleDays(ca.scheduleDays);
       setEditTimeWindowLabel('');
+      const pType = resolveActionPenaltyType(ca.fineEnabled, ca.penaltyType);
+      setEditFineEnabled(pType !== 'none');
+      setEditPenaltyType(pType);
+      setEditFineStartTime(ca.fineStartTime || ca.endTime);
+      setEditFinePerMinute(ca.finePerMinute ?? 5);
+      setEditFineCap(ca.fineCap ?? 0);
     } else {
       const builtInId = def.id as BuiltInActionId;
       const perm = permissions[builtInId];
@@ -201,6 +226,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         startTime: '08:00',
         endTime: '20:00',
       };
+      const resolvedFine = resolveBuiltInFineConfig(builtInId, perm);
       setEditingActionId(builtInId);
       setEditLabel(perm?.customLabel || ACTION_CATALOG[builtInId].label);
       setEditDescription(perm?.customDescription || ACTION_CATALOG[builtInId].description);
@@ -210,6 +236,12 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
       );
       setEditScheduleType('everyday');
+      setEditScheduleDays(perm?.customScheduleDays);
+      setEditFineEnabled(resolvedFine.enabled);
+      setEditPenaltyType(resolvedFine.penaltyType);
+      setEditFineStartTime(resolvedFine.startTime);
+      setEditFinePerMinute(resolvedFine.perMinute);
+      setEditFineCap(resolvedFine.cap);
     }
   };
 
@@ -223,6 +255,9 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     const trimmedDesc = editDescription.trim();
     const start = editStartTime.trim();
     const end = editEndTime.trim();
+    const fineStart = editFineStartTime.trim();
+    const finePerMin = Math.min(500, Math.max(1, Math.round(editFinePerMinute || 5)));
+    const fineCap = Math.min(5000, Math.max(0, Math.round(editFineCap || 0)));
 
     if (!trimmedLabel) {
       setEditError('กรุณากรอกชื่อปุ่มคำสั่ง');
@@ -230,6 +265,10 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     }
     if (!/^[0-2][0-9]:[0-5][0-9]$/.test(start) || !/^[0-2][0-9]:[0-5][0-9]$/.test(end)) {
       setEditError('กรุณาระบุเวลาเริ่มและเวลาสิ้นสุดให้ถูกต้อง (เช่น 08:00)');
+      return;
+    }
+    if (editPenaltyType !== 'none' && !/^[0-2][0-9]:[0-5][0-9]$/.test(fineStart)) {
+      setEditError('กรุณาระบุเวลาเริ่มบทลงโทษให้ถูกต้อง (เช่น 07:21)');
       return;
     }
 
@@ -243,12 +282,19 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         startTime: start,
         endTime: end,
         scheduleType: editScheduleType,
+        scheduleDays: editScheduleDays,
+        fineEnabled: editPenaltyType !== 'none',
+        penaltyType: editPenaltyType,
+        fineStartTime: fineStart,
+        finePerMinute: finePerMin,
+        fineCap,
       });
     } else {
       const builtInId = def.id as BuiltInActionId;
       const currentPerm = getPermissionOrDefault(builtInId);
       const base = ACTION_CATALOG[builtInId];
       const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId];
+      const defaultFine = BUILTIN_DEFAULT_FINE_CONFIG[builtInId];
       const trimmedTimeLabel = editTimeWindowLabel.trim();
 
       const timesChanged = start !== defaultTimes.startTime || end !== defaultTimes.endTime;
@@ -259,6 +305,12 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           ? `${start}–${end} น.`
           : undefined;
 
+      const fineChanged =
+        editPenaltyType !== defaultFine.penaltyType ||
+        fineStart !== defaultFine.startTime ||
+        finePerMin !== defaultFine.perMinute ||
+        fineCap !== defaultFine.cap;
+
       onUpdatePermission(builtInId, {
         ...currentPerm,
         customLabel: trimmedLabel !== base.label ? trimmedLabel.slice(0, 100) : undefined,
@@ -267,6 +319,12 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
+        customScheduleDays: editScheduleDays,
+        customFineEnabled: fineChanged ? editPenaltyType !== 'none' : undefined,
+        customPenaltyType: fineChanged ? editPenaltyType : undefined,
+        customFineStartTime: fineChanged ? fineStart : undefined,
+        customFinePerMinute: fineChanged ? finePerMin : undefined,
+        customFineCap: fineChanged ? fineCap : undefined,
       });
     }
 
@@ -396,6 +454,26 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
                     {def.timeWindowLabel}
                   </p>
+                  {def.scheduleDaysLabel && (
+                    <p className="text-[11px] font-semibold text-[#9D174D] mt-0.5">
+                      เปิดวัน: {def.scheduleDaysLabel}
+                    </p>
+                  )}
+                  {def.fineConfig?.enabled && (
+                    <p
+                      className={`text-[11px] font-semibold mt-0.5 tabular-nums ${
+                        def.fineConfig.penaltyType === 'free_day'
+                          ? 'text-[#BE123C]'
+                          : 'text-[#B45309]'
+                      }`}
+                    >
+                      {def.fineConfig.penaltyType === 'free_day'
+                        ? `หักวันฟรีเดย์ตั้งแต่ ${def.fineConfig.startTime} น. (ไม่หักเงิน)`
+                        : `ปรับเงินตั้งแต่ ${def.fineConfig.startTime} น. · ${def.fineConfig.perMinute} บ./นาที${
+                            def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''
+                          }`}
+                    </p>
+                  )}
                   {def.description && (
                     <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
                       {def.description}
@@ -488,7 +566,13 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         perm.customDescription ||
                         perm.customStartTime ||
                         perm.customEndTime ||
-                        perm.customTimeWindowLabel) && (
+                        perm.customTimeWindowLabel ||
+                        Array.isArray(perm.customScheduleDays) ||
+                        perm.customFineEnabled !== undefined ||
+                        perm.customPenaltyType !== undefined ||
+                        perm.customFineStartTime ||
+                        perm.customFinePerMinute !== undefined ||
+                        perm.customFineCap !== undefined) && (
                         <button
                           type="button"
                           onClick={() => resetBuiltInAction(actionId as BuiltInActionId)}
@@ -565,10 +649,44 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     </div>
                   </div>
 
+                  <ActionDaySelector
+                    value={editScheduleDays}
+                    defaultDays={
+                      def.isCustom
+                        ? getCustomActionDefaultScheduleDays(editScheduleType)
+                        : BUILTIN_DEFAULT_SCHEDULE_DAYS[actionId as BuiltInActionId] ?? []
+                    }
+                    defaultHint={def.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
+                    systemRuleNote={
+                      def.isCustom
+                        ? undefined
+                        : getBuiltInDefaultDayRuleNote(actionId as BuiltInActionId)
+                    }
+                    onChange={setEditScheduleDays}
+                  />
+
+                  <ActionFineSelector
+                    enabled={editFineEnabled}
+                    penaltyType={editPenaltyType}
+                    fineStartTime={editFineStartTime}
+                    perMinute={editFinePerMinute}
+                    cap={editFineCap}
+                    buttonStartTime={editStartTime}
+                    buttonEndTime={editEndTime}
+                    isAlwaysAvailable={def.isCustom && editScheduleType === 'always'}
+                    onChange={(next) => {
+                      setEditFineEnabled(next.enabled);
+                      setEditPenaltyType(next.penaltyType);
+                      setEditFineStartTime(next.fineStartTime);
+                      setEditFinePerMinute(next.perMinute);
+                      setEditFineCap(next.cap);
+                    }}
+                  />
+
                   {def.isCustom ? (
                     <div>
                       <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                        วันแสดงผลปุ่ม
+                        รูปแบบการแสดงเวลา
                       </label>
                       <select
                         value={editScheduleType}
@@ -687,9 +805,40 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#7C4D33]">
-                    เลือกเฉพาะน้องที่มีสิทธิ์กดปุ่มนี้ ({perm.allowedMemberIds.length}/{members.length} คน)
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] text-[#7C4D33]">
+                      เลือกเฉพาะน้องที่มีสิทธิ์กดปุ่มนี้ ({perm.allowedMemberIds.length}/{members.length} คน)
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePermission(actionId, {
+                            ...perm,
+                            mode: 'individual',
+                            allowedMemberIds: members.map((m) => m.id),
+                          })
+                        }
+                        className="text-xs font-semibold text-[#DB2777] hover:underline cursor-pointer"
+                      >
+                        เลือกทุกคน
+                      </button>
+                      <span className="text-[#F9A8D4]" aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePermission(actionId, {
+                            ...perm,
+                            mode: 'individual',
+                            allowedMemberIds: [],
+                          })
+                        }
+                        className="text-xs font-semibold text-[#7C4D33] hover:underline cursor-pointer"
+                      >
+                        ล้างทั้งหมด
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {members.map((m) => {
                       const checked = perm.allowedMemberIds.includes(m.id);

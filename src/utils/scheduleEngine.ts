@@ -1,20 +1,26 @@
 import { ACTION_CATALOG, TEAM_META } from '../data/initialData';
 import {
   ActionDefinition,
+  ActionFineConfig,
   ActionId,
+  ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   AppSettings,
   BuiltInActionId,
   CheckInLog,
   CustomAction,
+  CustomActionScheduleType,
   HolidaySubMode,
   Member,
 } from '../types/routine';
 import {
+  addDays,
   analyzeThaiCalendarDay,
   AutoCalendarAnalysis,
   formatDateKey,
   formatThaiDateDisplay,
+  getHolidayName,
   parseDateKey,
 } from './thaiHolidays';
 
@@ -29,6 +35,221 @@ export const THAI_DAY_NAMES = [
 ];
 
 export const THAI_DAY_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+export const ACTION_SCHEDULE_DAY_OPTIONS: {
+  key: ActionScheduleDayKey;
+  shortLabel: string;
+  fullLabel: string;
+}[] = [
+  { key: 'mon', shortLabel: 'จ.', fullLabel: 'จันทร์' },
+  { key: 'tue', shortLabel: 'อ.', fullLabel: 'อังคาร' },
+  { key: 'wed', shortLabel: 'พ.', fullLabel: 'พุธ' },
+  { key: 'thu', shortLabel: 'พฤ.', fullLabel: 'พฤหัสบดี' },
+  { key: 'fri', shortLabel: 'ศ.', fullLabel: 'ศุกร์' },
+  { key: 'sat', shortLabel: 'ส.', fullLabel: 'เสาร์' },
+  { key: 'sun', shortLabel: 'อา.', fullLabel: 'อาทิตย์' },
+  { key: 'holiday', shortLabel: 'วันนักขัตฤกษ์', fullLabel: 'วันนักขัตฤกษ์ / วันหยุดพิเศษ' },
+];
+
+export const ALL_ACTION_SCHEDULE_DAY_KEYS: ActionScheduleDayKey[] = [
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'sat',
+  'sun',
+  'holiday',
+];
+
+const WEEKDAY_ONLY_KEYS: ActionScheduleDayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+export const BUILTIN_DEFAULT_SCHEDULE_DAYS: Record<BuiltInActionId, ActionScheduleDayKey[]> = {
+  breakfast: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  go_school_junior: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  go_school_senior: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  return_home: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  uniform_and_phone: ['mon', 'tue', 'wed', 'thu'],
+  cartoon_register: ['mon', 'tue', 'wed', 'thu'],
+  friday_phone: ['fri'],
+  homework_extend: ['mon', 'tue', 'wed', 'thu', 'fri', 'sun', 'holiday'],
+  bedtime_return: ['mon', 'tue', 'wed', 'thu', 'fri', 'holiday'],
+  sunday_wakeup: ['sun'],
+  sunday_prep_phone: ['sun'],
+  sunday_bedtime: ['sun'],
+  holiday_phone: ['holiday'],
+  deposit_charge: [...ALL_ACTION_SCHEDULE_DAY_KEYS],
+};
+
+export function getBuiltInDefaultDayRuleNote(actionId: BuiltInActionId): string {
+  switch (actionId) {
+    case 'friday_phone':
+      return 'ค่าเริ่มต้นระบบ: เปิดวันศุกร์ และคืนก่อนวันหยุดนักขัตฤกษ์ (งดตรวจชุดเย็น) · หากต้องการเฉพาะวันศุกร์เท่านั้น ให้กด "กำหนดวันเอง"';
+    case 'uniform_and_phone':
+    case 'cartoon_register':
+      return 'ค่าเริ่มต้นระบบ: เปิด จ.–พฤ. ยกเว้นคืนก่อนวันหยุดนักขัตฤกษ์';
+    case 'holiday_phone':
+      return 'ค่าเริ่มต้นระบบ: เปิดในวันหยุดนักขัตฤกษ์ / วันหยุดยาว (ช่วงมีหรือไม่มีพี่เลี้ยง)';
+    case 'sunday_prep_phone':
+    case 'sunday_bedtime':
+      return 'ค่าเริ่มต้นระบบ: เปิดวันอาทิตย์ และคืนสุดท้ายก่อนเปิดเรียนของวันหยุดยาว';
+    case 'homework_extend':
+      return 'ค่าเริ่มต้นระบบ: เปิดทุกวันที่มีเรียน/วันหยุด ยกเว้นวันเสาร์ Free Day';
+    case 'bedtime_return':
+      return 'ค่าเริ่มต้นระบบ: เปิด จ.–ศ., วันหยุดนักขัตฤกษ์ (วันเสาร์เฉพาะคนติดโทษ)';
+    default:
+      return 'ค่าเริ่มต้นระบบ: เปิดใช้งานอัตโนมัติตามโหมดปฏิทินของบ้านน้องหมี';
+  }
+}
+
+export function getCustomActionDefaultScheduleDays(
+  scheduleType: CustomActionScheduleType
+): ActionScheduleDayKey[] {
+  if (scheduleType === 'school_weekdays') {
+    return ['mon', 'tue', 'wed', 'thu', 'fri'];
+  }
+  if (scheduleType === 'weekends_holidays') {
+    return ['sat', 'sun', 'holiday'];
+  }
+  return [...ALL_ACTION_SCHEDULE_DAY_KEYS];
+}
+
+export function sanitizeActionScheduleDays(raw: unknown): ActionScheduleDayKey[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const validSet = new Set<ActionScheduleDayKey>();
+  for (const item of raw) {
+    if (
+      typeof item === 'string' &&
+      (ALL_ACTION_SCHEDULE_DAY_KEYS as string[]).includes(item)
+    ) {
+      validSet.add(item as ActionScheduleDayKey);
+    }
+  }
+  return ALL_ACTION_SCHEDULE_DAY_KEYS.filter((k) => validSet.has(k));
+}
+
+export function formatScheduleDaysLabel(days: ActionScheduleDayKey[]): string {
+  const clean = sanitizeActionScheduleDays(days) ?? [];
+  if (clean.length === 0) return 'ปิดใช้งานชั่วคราว';
+  if (clean.length === ALL_ACTION_SCHEDULE_DAY_KEYS.length) {
+    return 'ทุกวัน (จ.–อา. + นักขัตฤกษ์)';
+  }
+  if (
+    clean.length === WEEKDAY_ONLY_KEYS.length &&
+    WEEKDAY_ONLY_KEYS.every((k) => clean.includes(k))
+  ) {
+    return 'ทุกวัน (จ.–อา.)';
+  }
+  const hasHoliday = clean.includes('holiday');
+  const dayOnly: ActionScheduleDayKey[] = clean.filter((k) => k !== 'holiday');
+  const labelMap = new Map(ACTION_SCHEDULE_DAY_OPTIONS.map((o) => [o.key, o.shortLabel]));
+
+  const MON_FRI_KEYS: ActionScheduleDayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri'];
+  const MON_THU_KEYS: ActionScheduleDayKey[] = ['mon', 'tue', 'wed', 'thu'];
+
+  let dayPart = '';
+  if (dayOnly.length === 5 && MON_FRI_KEYS.every((k) => dayOnly.includes(k))) {
+    dayPart = 'จ.–ศ.';
+  } else if (dayOnly.length === 4 && MON_THU_KEYS.every((k) => dayOnly.includes(k))) {
+    dayPart = 'จ.–พฤ.';
+  } else if (dayOnly.length === 2 && dayOnly.includes('sat') && dayOnly.includes('sun')) {
+    dayPart = 'ส.–อา.';
+  } else {
+    dayPart = dayOnly.map((k) => labelMap.get(k) || k).join(', ');
+  }
+
+  if (dayPart && hasHoliday) return `${dayPart}, วันนักขัตฤกษ์`;
+  if (hasHoliday) return 'เฉพาะวันนักขัตฤกษ์';
+  return `${dayPart} (ยกเว้นวันนักขัตฤกษ์)`;
+}
+
+export function isDayMatchedByScheduleDays(
+  days: ActionScheduleDayKey[],
+  clock: EffectiveClock,
+  settings: AppSettings
+): boolean {
+  const dowToKey: ActionScheduleDayKey[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const weekdayKey = dowToKey[clock.dayOfWeek];
+  const isHolidayToday =
+    settings.dayMode === 'holiday'
+      ? true
+      : settings.dayMode === 'auto'
+      ? clock.calendarInfo.category === 'public_holiday' ||
+        clock.calendarInfo.category === 'long_weekend' ||
+        clock.calendarInfo.category === 'holiday_last_night'
+      : false;
+
+  if (isHolidayToday) {
+    return days.includes('holiday');
+  }
+  return days.includes(weekdayKey);
+}
+
+export interface HolidayBannerInfo {
+  isHolidayToday: boolean;
+  isTomorrowHoliday: boolean;
+  badgeLabel: string;
+  shortTag: string;
+}
+
+export function getHolidayBannerInfo(
+  clock: EffectiveClock,
+  settings: AppSettings
+): HolidayBannerInfo | null {
+  if (settings.dayMode === 'normal') return null;
+
+  const info = clock.calendarInfo;
+  const hasHolidayName = Boolean(info.holidayName);
+  const isHolidayCat =
+    info.category === 'public_holiday' ||
+    info.category === 'long_weekend' ||
+    info.category === 'holiday_last_night';
+
+  if (settings.dayMode === 'holiday' || hasHolidayName || isHolidayCat) {
+    if (info.holidayName) {
+      const lastNightSuffix =
+        info.category === 'holiday_last_night' ? ' (คืนสุดท้ายก่อนเปิดเรียน)' : '';
+      return {
+        isHolidayToday: true,
+        isTomorrowHoliday: false,
+        badgeLabel: `วันนี้วันนักขัตฤกษ์ · ${info.holidayName}${lastNightSuffix}`,
+        shortTag: `(วันนักขัตฤกษ์: ${info.holidayName})`,
+      };
+    }
+    if (info.isLongWeekend) {
+      return {
+        isHolidayToday: true,
+        isTomorrowHoliday: false,
+        badgeLabel:
+          info.category === 'holiday_last_night'
+            ? 'วันหยุดยาว / นักขัตฤกษ์ (คืนสุดท้ายก่อนเปิดเรียน)'
+            : 'วันหยุดยาว / วันนักขัตฤกษ์',
+        shortTag: '(วันหยุดยาว / นักขัตฤกษ์)',
+      };
+    }
+    return {
+      isHolidayToday: true,
+      isTomorrowHoliday: false,
+      badgeLabel: 'วันหยุดนักขัตฤกษ์ / วันหยุดพิเศษ',
+      shortTag: '(วันนักขัตฤกษ์)',
+    };
+  }
+
+  const tomorrowHoliday = getHolidayName(
+    addDays(clock.dateObj, 1),
+    settings.customHolidays
+  );
+  if (tomorrowHoliday) {
+    return {
+      isHolidayToday: false,
+      isTomorrowHoliday: true,
+      badgeLabel: `พรุ่งนี้วันนักขัตฤกษ์ (${tomorrowHoliday}) · งดตรวจชุดเย็นนี้`,
+      shortTag: `(พรุ่งนี้วันนักขัตฤกษ์: ${tomorrowHoliday})`,
+    };
+  }
+
+  return null;
+}
 
 export interface EffectiveClock {
   dateObj: Date;
@@ -115,7 +336,7 @@ export const BUILTIN_DEFAULT_TIME_WINDOWS: Record<
 > = {
   breakfast: { startTime: '06:30', endTime: '06:40' },
   go_school_junior: { startTime: '06:45', endTime: '07:01' },
-  go_school_senior: { startTime: '07:10', endTime: '07:21' },
+  go_school_senior: { startTime: '07:10', endTime: '07:25' },
   return_home: { startTime: '15:00', endTime: '18:30' },
   uniform_and_phone: { startTime: '18:30', endTime: '21:00' },
   cartoon_register: { startTime: '18:30', endTime: '20:20' },
@@ -128,6 +349,30 @@ export const BUILTIN_DEFAULT_TIME_WINDOWS: Record<
   holiday_phone: { startTime: '08:00', endTime: '20:20' },
   deposit_charge: { startTime: '00:00', endTime: '23:59' },
 };
+
+export const BUILTIN_DEFAULT_FINE_CONFIG: Record<BuiltInActionId, ActionFineConfig> = {
+  breakfast: { enabled: false, penaltyType: 'none', startTime: '06:40', perMinute: 5, cap: 0 },
+  go_school_junior: { enabled: true, penaltyType: 'money', startTime: '06:46', perMinute: 5, cap: 20 },
+  go_school_senior: { enabled: true, penaltyType: 'money', startTime: '07:21', perMinute: 5, cap: 50 },
+  return_home: { enabled: false, penaltyType: 'none', startTime: '18:30', perMinute: 5, cap: 0 },
+  uniform_and_phone: { enabled: false, penaltyType: 'none', startTime: '21:00', perMinute: 5, cap: 0 },
+  cartoon_register: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
+  friday_phone: { enabled: false, penaltyType: 'none', startTime: '20:00', perMinute: 5, cap: 0 },
+  homework_extend: { enabled: false, penaltyType: 'none', startTime: '20:45', perMinute: 5, cap: 0 },
+  bedtime_return: { enabled: false, penaltyType: 'none', startTime: '22:46', perMinute: 5, cap: 0 },
+  sunday_wakeup: { enabled: false, penaltyType: 'none', startTime: '08:20', perMinute: 5, cap: 0 },
+  sunday_prep_phone: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
+  sunday_bedtime: { enabled: false, penaltyType: 'none', startTime: '22:46', perMinute: 5, cap: 0 },
+  holiday_phone: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
+  deposit_charge: { enabled: false, penaltyType: 'none', startTime: '23:59', perMinute: 5, cap: 0 },
+};
+
+export function addMinutesToHHMM(hhmm: string, deltaMinutes: number): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  const base = (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  const next = ((base + deltaMinutes) % 1440 + 1440) % 1440;
+  return `${String(Math.floor(next / 60)).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`;
+}
 
 function inRange(totalMinutes: number, startH: number, startM: number, endH: number, endM: number): boolean {
   const start = startH * 60 + startM;
@@ -157,16 +402,90 @@ function isBuiltInActiveNow(
   return inRange(totalMinutes, defaultStartH, defaultStartM, defaultEndH, defaultEndM);
 }
 
+export function resolveActionPenaltyType(
+  enabled?: boolean,
+  penaltyType?: ActionPenaltyType
+): ActionPenaltyType {
+  if (penaltyType === 'free_day' || penaltyType === 'money' || penaltyType === 'none') {
+    if (enabled === false && penaltyType !== 'none') return 'none';
+    return penaltyType;
+  }
+  return enabled ? 'money' : 'none';
+}
+
+export function resolveBuiltInFineConfig(
+  actionId: BuiltInActionId,
+  perm?: ActionPermission
+): ActionFineConfig {
+  const def = BUILTIN_DEFAULT_FINE_CONFIG[actionId] ?? {
+    enabled: false,
+    penaltyType: 'none' as ActionPenaltyType,
+    startTime: '08:00',
+    perMinute: 5,
+    cap: 0,
+  };
+  const customFineStart = perm?.customFineStartTime?.trim();
+  const startTime =
+    customFineStart && /^[0-2][0-9]:[0-5][0-9]$/.test(customFineStart)
+      ? customFineStart
+      : def.startTime;
+  const penaltyType: ActionPenaltyType = perm?.customPenaltyType
+    ? perm.customPenaltyType
+    : typeof perm?.customFineEnabled === 'boolean'
+    ? perm.customFineEnabled
+      ? def.penaltyType === 'free_day'
+        ? 'free_day'
+        : 'money'
+      : 'none'
+    : def.penaltyType;
+  const enabled = penaltyType !== 'none';
+  const perMinute =
+    typeof perm?.customFinePerMinute === 'number' &&
+    Number.isFinite(perm.customFinePerMinute) &&
+    perm.customFinePerMinute >= 1
+      ? Math.min(500, Math.round(perm.customFinePerMinute))
+      : def.perMinute;
+  const cap =
+    typeof perm?.customFineCap === 'number' &&
+    Number.isFinite(perm.customFineCap) &&
+    perm.customFineCap >= 0
+      ? Math.min(5000, Math.round(perm.customFineCap))
+      : def.cap;
+
+  return { enabled, penaltyType, startTime, perMinute, cap };
+}
+
 export function resolveActionDefinition(
   base: ActionDefinition,
   perm?: ActionPermission
 ): ActionDefinition {
-  if (!perm) return base;
+  const builtInId = base.id as BuiltInActionId;
+  const defaultWin = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId] ?? {
+    startTime: '08:00',
+    endTime: '20:00',
+  };
+  const customStart = perm?.customStartTime?.trim();
+  const customEnd = perm?.customEndTime?.trim();
+  const resolvedStartTime =
+    customStart && /^[0-2][0-9]:[0-5][0-9]$/.test(customStart)
+      ? customStart
+      : defaultWin.startTime;
+  const resolvedEndTime =
+    customEnd && /^[0-2][0-9]:[0-5][0-9]$/.test(customEnd) ? customEnd : defaultWin.endTime;
+  const fineConfig = resolveBuiltInFineConfig(builtInId, perm);
+
+  if (!perm) {
+    return {
+      ...base,
+      fineConfig,
+      resolvedStartTime,
+      resolvedEndTime,
+    };
+  }
   const customLabel = perm.customLabel?.trim();
   const customDescription = perm.customDescription?.trim();
   const customTimeWindowLabel = perm.customTimeWindowLabel?.trim();
-  const customStart = perm.customStartTime?.trim();
-  const customEnd = perm.customEndTime?.trim();
+  const hasCustomDays = Array.isArray(perm.customScheduleDays);
 
   const resolvedLabel = customLabel || base.label;
   const resolvedShortLabel = customLabel
@@ -176,6 +495,9 @@ export function resolveActionDefinition(
   const resolvedTimeWindowLabel =
     customTimeWindowLabel ||
     (customStart && customEnd ? `${customStart}–${customEnd} น.` : base.timeWindowLabel);
+  const scheduleDaysLabel = hasCustomDays
+    ? formatScheduleDaysLabel(perm.customScheduleDays!)
+    : undefined;
 
   return {
     ...base,
@@ -183,6 +505,10 @@ export function resolveActionDefinition(
     shortLabel: resolvedShortLabel,
     description: resolvedDescription,
     timeWindowLabel: resolvedTimeWindowLabel,
+    scheduleDaysLabel,
+    fineConfig,
+    resolvedStartTime,
+    resolvedEndTime,
   };
 }
 
@@ -332,7 +658,7 @@ function buildSchoolWeekdaySchedule(
 
   if (isBuiltInActiveNow(m, 'breakfast', 6, 30, 6, 40, permissions)) activeIds.push('breakfast');
   if (isBuiltInActiveNow(m, 'go_school_junior', 6, 45, 7, 1, permissions)) activeIds.push('go_school_junior');
-  if (isBuiltInActiveNow(m, 'go_school_senior', 7, 10, 7, 21, permissions)) activeIds.push('go_school_senior');
+  if (isBuiltInActiveNow(m, 'go_school_senior', 7, 10, 7, 25, permissions)) activeIds.push('go_school_senior');
   if (isBuiltInActiveNow(m, 'return_home', 15, 0, 18, 30, permissions)) activeIds.push('return_home');
 
   if (!isNoUniformEvening) {
@@ -360,12 +686,12 @@ function buildSchoolWeekdaySchedule(
 
   let upcomingHint = 'ทำกิจวัตรให้ตรงเวลาและดูแลมือถือตามจุดทำการบ้านนะ';
   if (m < 6 * 60 + 30)
-    upcomingHint = 'กิจกรรมถัดไป: กินข้าวเช้า (06:30–06:40 น.) · เด็กเล็กไปโรงเรียน (06:45–07:01 น.) · เด็กโตไปโรงเรียน (07:10–07:21 น.)';
+    upcomingHint = 'กิจกรรมถัดไป: กินข้าวเช้า (06:30–06:40 น.) · เด็กเล็กไปโรงเรียน (06:45–07:01 น.) · เด็กโตไปโรงเรียน (07:10–07:25 น.)';
   else if (m > 6 * 60 + 40 && m < 6 * 60 + 45)
     upcomingHint = 'เตรียมตัวกด "เด็กเล็กไปโรงเรียน" เวลา 06:45–07:01 น.';
   else if (m > 7 * 60 + 1 && m < 7 * 60 + 10)
-    upcomingHint = 'เตรียมตัวกด "เด็กโตไปโรงเรียน" เวลา 07:10–07:21 น.';
-  else if (m > 7 * 60 + 21 && m < 15 * 60)
+    upcomingHint = 'เตรียมตัวกด "เด็กโตไปโรงเรียน" เวลา 07:10–07:25 น.';
+  else if (m > 7 * 60 + 25 && m < 15 * 60)
     upcomingHint = 'ตั้งใจเรียนนะเด็กๆ ปุ่มกลับบ้าน + เก็บมือถือเปิดเวลา 15:00–18:30 น.';
   else if (m >= 15 * 60 && m < (isNoUniformEvening ? 18 * 60 + 15 : 18 * 60 + 30))
     upcomingHint = isNoUniformEvening
@@ -391,11 +717,45 @@ function parseMinutes(hhmm: string): number {
 }
 
 export function customActionToDefinition(ca: CustomAction): ActionDefinition {
+  const hasCustomDays = Array.isArray(ca.scheduleDays);
+  const daysLabel = hasCustomDays ? formatScheduleDaysLabel(ca.scheduleDays!) : undefined;
+
   const scheduleLabels: Record<CustomAction['scheduleType'], string> = {
     always: 'แสดงตลอดเวลา',
     everyday: `ทุกวัน ${ca.startTime}–${ca.endTime} น.`,
     school_weekdays: `วันเรียนปกติ ${ca.startTime}–${ca.endTime} น.`,
     weekends_holidays: `วันหยุด/เสาร์-อาทิตย์ ${ca.startTime}–${ca.endTime} น.`,
+  };
+
+  const timeWindowLabel = hasCustomDays
+    ? ca.scheduleType === 'always'
+      ? `แสดงตลอดเวลา (${daysLabel})`
+      : `${daysLabel} · ${ca.startTime}–${ca.endTime} น.`
+    : scheduleLabels[ca.scheduleType];
+
+  const fineStartTime =
+    ca.fineStartTime && /^[0-2][0-9]:[0-5][0-9]$/.test(ca.fineStartTime.trim())
+      ? ca.fineStartTime.trim()
+      : ca.endTime;
+  const penaltyType: ActionPenaltyType = ca.penaltyType
+    ? ca.penaltyType
+    : ca.fineEnabled
+    ? 'money'
+    : 'none';
+  const fineConfig: ActionFineConfig = {
+    enabled: penaltyType !== 'none',
+    penaltyType,
+    startTime: fineStartTime,
+    perMinute:
+      typeof ca.finePerMinute === 'number' &&
+      Number.isFinite(ca.finePerMinute) &&
+      ca.finePerMinute >= 1
+        ? Math.min(500, Math.round(ca.finePerMinute))
+        : 5,
+    cap:
+      typeof ca.fineCap === 'number' && Number.isFinite(ca.fineCap) && ca.fineCap >= 0
+        ? Math.min(5000, Math.round(ca.fineCap))
+        : 0,
   };
 
   return {
@@ -404,10 +764,14 @@ export function customActionToDefinition(ca: CustomAction): ActionDefinition {
     shortLabel: ca.label,
     emoji: ca.emoji || '✨',
     description: ca.description || 'ปุ่มคำสั่งเพิ่มเติมที่พี่เลี้ยงสร้างไว้',
-    timeWindowLabel: scheduleLabels[ca.scheduleType],
+    timeWindowLabel,
+    scheduleDaysLabel: daysLabel,
     category: ca.phoneEffect !== 'none' ? 'phone' : 'routine',
     isCustom: true,
     isAlwaysAvailable: ca.scheduleType === 'always',
+    fineConfig,
+    resolvedStartTime: ca.startTime,
+    resolvedEndTime: ca.endTime,
   };
 }
 
@@ -427,6 +791,14 @@ function getActiveCustomActions(
 
   return customActions
     .filter((ca) => {
+      if (Array.isArray(ca.scheduleDays)) {
+        if (!isDayMatchedByScheduleDays(ca.scheduleDays, clock, settings)) return false;
+        if (ca.scheduleType === 'always') return true;
+        const start = parseMinutes(ca.startTime);
+        const end = parseMinutes(ca.endTime);
+        return start <= end ? m >= start && m <= end : m >= start || m <= end;
+      }
+
       if (ca.scheduleType === 'always') return true;
       const start = parseMinutes(ca.startTime);
       const end = parseMinutes(ca.endTime);
@@ -456,6 +828,9 @@ function getScheduledCustomActionsForToday(
 
   return customActions.filter((ca) => {
     if (ca.scheduleType === 'always') return false;
+    if (Array.isArray(ca.scheduleDays)) {
+      return isDayMatchedByScheduleDays(ca.scheduleDays, clock, settings);
+    }
     if (ca.scheduleType === 'everyday') return true;
     if (ca.scheduleType === 'school_weekdays') return isSchoolDayToday;
     if (ca.scheduleType === 'weekends_holidays') return !isSchoolDayToday;
@@ -543,19 +918,61 @@ export function getActiveSchedule(
   const attachCustomAndNext = (
     ctx: ActiveScheduleContext,
     builtInTimelineIds: BuiltInActionId[]
-  ): ActiveScheduleContext => ({
-    ...ctx,
-    activeActions: [...ctx.activeActions, ...activeCustomDefs],
-    nextActivityAnnouncement: buildNextActivityAnnouncement(
-      clock,
-      settings,
-      customActions,
-      permissions,
-      builtInTimelineIds,
-      ctx.isSaturdayFreeDay,
-      hasPenaltyMembers
-    ),
-  });
+  ): ActiveScheduleContext => {
+    // 1. Keep default built-in actions unless overridden by customScheduleDays that excludes today
+    const filteredActiveIds: BuiltInActionId[] = ctx.activeActions
+      .map((a) => a.id as BuiltInActionId)
+      .filter((id) => {
+        const customDays = permissions[id]?.customScheduleDays;
+        if (!Array.isArray(customDays)) return true;
+        return isDayMatchedByScheduleDays(customDays, clock, settings);
+      });
+
+    const filteredTimelineIds: BuiltInActionId[] = builtInTimelineIds.filter((id) => {
+      const customDays = permissions[id]?.customScheduleDays;
+      if (!Array.isArray(customDays)) return true;
+      return isDayMatchedByScheduleDays(customDays, clock, settings);
+    });
+
+    // 2. Include any built-in action explicitly scheduled for today via customScheduleDays
+    (Object.keys(ACTION_CATALOG) as BuiltInActionId[]).forEach((id) => {
+      if (id === 'deposit_charge') return;
+      const customDays = permissions[id]?.customScheduleDays;
+      if (!Array.isArray(customDays)) return;
+      if (!isDayMatchedByScheduleDays(customDays, clock, settings)) return;
+
+      if (!filteredTimelineIds.includes(id)) {
+        filteredTimelineIds.push(id);
+      }
+
+      if (!filteredActiveIds.includes(id)) {
+        const win = BUILTIN_DEFAULT_TIME_WINDOWS[id];
+        const [defStartH, defStartM] = win.startTime.split(':').map(Number);
+        const [defEndH, defEndM] = win.endTime.split(':').map(Number);
+        if (isBuiltInActiveNow(m, id, defStartH, defStartM, defEndH, defEndM, permissions)) {
+          filteredActiveIds.push(id);
+        }
+      }
+    });
+
+    const resolvedBuiltInActions = filteredActiveIds.map((id) =>
+      resolveActionDefinition(ACTION_CATALOG[id], permissions[id])
+    );
+
+    return {
+      ...ctx,
+      activeActions: [...resolvedBuiltInActions, ...activeCustomDefs],
+      nextActivityAnnouncement: buildNextActivityAnnouncement(
+        clock,
+        settings,
+        customActions,
+        permissions,
+        filteredTimelineIds,
+        ctx.isSaturdayFreeDay,
+        hasPenaltyMembers
+      ),
+    };
+  };
 
   const weekdayTimeline = (isNoUniform: boolean): BuiltInActionId[] =>
     isNoUniform
@@ -669,18 +1086,97 @@ export function isMemberAllowedForAction(
   permissions: Record<string, ActionPermission>,
   isSaturdayFreeDay: boolean
 ): boolean {
-  // On Saturday Free Day, only penalty kids use bedtime_return (deposit_charge is open to all)
-  if (isSaturdayFreeDay && actionId === 'bedtime_return') {
+  const perm = permissions[actionId];
+  // On Saturday Free Day, only penalty kids use bedtime_return (unless customScheduleDays explicitly overrides)
+  if (isSaturdayFreeDay && actionId === 'bedtime_return' && !Array.isArray(perm?.customScheduleDays)) {
     return member.noFreeDayPenalty;
   }
 
-  const perm = permissions[actionId];
   if (!perm) return true;
 
   if (perm.mode === 'individual') {
     return perm.allowedMemberIds.includes(member.id);
   }
   return perm.allowedTeams.includes(member.team);
+}
+
+export function calculateActionLateFee(
+  clock: EffectiveClock,
+  _member: Member,
+  fineConfig?: ActionFineConfig,
+  actionStartTime?: string,
+  actionEndTime?: string
+): {
+  lateMinutes: number;
+  fineAmount: number;
+  perMinute: number;
+  cap: number;
+  penaltyType: ActionPenaltyType;
+  deductFreeDay: boolean;
+} {
+  const penaltyType = resolveActionPenaltyType(fineConfig?.enabled, fineConfig?.penaltyType);
+  if (penaltyType === 'none' || !fineConfig) {
+    return {
+      lateMinutes: 0,
+      fineAmount: 0,
+      perMinute: 0,
+      cap: 0,
+      penaltyType: 'none',
+      deductFreeDay: false,
+    };
+  }
+
+  const fineStartTotal = parseMinutes(fineConfig.startTime);
+  const nowTotal = clock.totalMinutes;
+  const isOvernight =
+    Boolean(actionStartTime && actionEndTime) &&
+    parseMinutes(actionStartTime!) > parseMinutes(actionEndTime!);
+
+  let diff: number;
+  if (isOvernight && actionStartTime) {
+    const startTotal = parseMinutes(actionStartTime);
+    const relNow = (nowTotal - startTotal + 1440) % 1440;
+    const relFine = (fineStartTotal - startTotal + 1440) % 1440;
+    diff = relNow - relFine;
+  } else {
+    diff = nowTotal - fineStartTotal;
+  }
+
+  const perMinute = Math.max(1, Math.round(fineConfig.perMinute || 5));
+  const cap = typeof fineConfig.cap === 'number' && fineConfig.cap > 0 ? Math.round(fineConfig.cap) : 0;
+
+  if (diff < 0) {
+    return {
+      lateMinutes: 0,
+      fineAmount: 0,
+      perMinute: penaltyType === 'money' ? perMinute : 0,
+      cap: penaltyType === 'money' ? cap : 0,
+      penaltyType,
+      deductFreeDay: false,
+    };
+  }
+
+  const lateMinutes = diff + 1; // At exact startTime (e.g. 07:21), penalty starts with 1 late minute
+  if (penaltyType === 'free_day') {
+    return {
+      lateMinutes,
+      fineAmount: 0,
+      perMinute: 0,
+      cap: 0,
+      penaltyType: 'free_day',
+      deductFreeDay: true,
+    };
+  }
+
+  const rawFine = lateMinutes * perMinute;
+  return {
+    lateMinutes,
+    fineAmount: cap > 0 ? Math.min(rawFine, cap) : rawFine,
+    perMinute,
+    cap,
+    penaltyType: 'money',
+    deductFreeDay: false,
+  };
 }
 
 export function calculateSchoolLateFee(

@@ -5,6 +5,7 @@ import {
   Camera,
   Car,
   Check,
+  ChevronRight,
   Clock,
   Copy,
   Dices,
@@ -17,6 +18,7 @@ import {
   Moon,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   UserCheck,
@@ -85,6 +87,7 @@ interface AdminCaregiverTabProps {
   onLockOffHoursSummary?: (payload: OffHoursSummaryLockPayload) => void;
   onDeleteOffHoursSummary?: (summaryId: string) => void;
   onOpenOffHours?: () => void;
+  onOpenPermissionsTab?: () => void;
 }
 
 export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
@@ -119,6 +122,7 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
   onLockOffHoursSummary,
   onDeleteOffHoursSummary,
   onOpenOffHours,
+  onOpenPermissionsTab,
 }) => {
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [pinDraft, setPinDraft] = useState('');
@@ -1062,6 +1066,30 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Action Button & Permission Settings Shortcut (moved from home cards into Manager page) */}
+        {onOpenPermissionsTab && (
+          <div className="rounded-2xl bg-[#F0FDF4] border-2 border-[#86EFAC] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-display font-bold text-xs @tablet:text-sm text-[#14532D] flex items-center gap-1.5">
+                <SlidersHorizontal className="w-4 h-4 text-[#15803D] shrink-0" />
+                <span>ตั้งค่าปุ่มคำสั่ง &amp; เลือกรายชื่อสิทธิ์</span>
+              </div>
+              <p className="text-[11px] text-[#166534] mt-0.5 leading-relaxed">
+                แก้ไขชื่อปุ่ม ช่วงเวลา วิธียืนยัน (PIN/กล้อง) เพิ่มปุ่มคำสั่งใหม่ และเลือกรายชื่อน้องที่มีสิทธิ์กดปุ่ม
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenPermissionsTab}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#14533D] hover:bg-[#0F3F2E] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>เลือกรายชื่อสิทธิ์ &amp; ตั้งค่าปุ่ม</span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        )}
 
         {/* 4 Caregiver Profiles & Admin-Visible PIN Management */}
         <div className="space-y-2 pt-1">

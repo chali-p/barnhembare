@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  ActionPenaltyType,
   ActionPermission,
   AppSettings,
   Caregiver,
@@ -41,6 +42,7 @@ import {
   TeamId,
   VerificationMode,
 } from '../types/routine';
+import { sanitizeActionScheduleDays } from '../utils/scheduleEngine';
 
 export const HOUSEHOLD_ID = 'baan-nong-mee';
 
@@ -97,7 +99,7 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
       : 'with_caretaker',
     autoHolidayHasCaretaker: Boolean(settings.autoHolidayHasCaretaker),
     schoolJuniorCutoff: sanitizeTimeHHMM(settings.schoolJuniorCutoff, '06:45'),
-    schoolSeniorCutoff: sanitizeTimeHHMM(settings.schoolSeniorCutoff, '07:10'),
+    schoolSeniorCutoff: sanitizeTimeHHMM(settings.schoolSeniorCutoff, '07:20'),
     adminPin: sanitizePin(settings.adminPin, '9292'),
     cameraWatermarkText: clip(settings.cameraWatermarkText, 40, 'barnhem') || 'barnhem',
     cameraFrameStyle: ['bear_pink', 'lemon_cream', 'sky_mint'].includes(settings.cameraFrameStyle)
@@ -215,6 +217,9 @@ export async function saveCheckInLogToCloud(log: CheckInLog): Promise<void> {
     sheetSynced: Boolean(log.sheetSynced),
     createdAt: serverTimestamp(),
   };
+  if (log.penaltyType && ['none', 'money', 'free_day'].includes(log.penaltyType)) {
+    payload.penaltyType = log.penaltyType;
+  }
   if (log.verificationMethod && ['no_pin', 'pin', 'camera'].includes(log.verificationMethod)) {
     payload.verificationMethod = log.verificationMethod;
   }
@@ -573,6 +578,34 @@ export async function savePermissionToCloud(perm: ActionPermission): Promise<voi
   if (perm.customTimeWindowLabel && perm.customTimeWindowLabel.trim()) {
     payload.customTimeWindowLabel = clip(perm.customTimeWindowLabel, 80);
   }
+  const customScheduleDays = sanitizeActionScheduleDays(perm.customScheduleDays);
+  if (customScheduleDays) {
+    payload.customScheduleDays = customScheduleDays;
+  }
+  if (typeof perm.customFineEnabled === 'boolean') {
+    payload.customFineEnabled = perm.customFineEnabled;
+  }
+  if (
+    perm.customPenaltyType &&
+    ['none', 'money', 'free_day'].includes(perm.customPenaltyType)
+  ) {
+    payload.customPenaltyType = perm.customPenaltyType;
+  }
+  if (
+    perm.customFineStartTime &&
+    /^[0-2][0-9]:[0-5][0-9]$/.test(perm.customFineStartTime.trim())
+  ) {
+    payload.customFineStartTime = perm.customFineStartTime.trim();
+  }
+  if (
+    typeof perm.customFinePerMinute === 'number' &&
+    Number.isFinite(perm.customFinePerMinute)
+  ) {
+    payload.customFinePerMinute = Math.min(500, Math.max(1, Math.round(perm.customFinePerMinute)));
+  }
+  if (typeof perm.customFineCap === 'number' && Number.isFinite(perm.customFineCap)) {
+    payload.customFineCap = Math.min(5000, Math.max(0, Math.round(perm.customFineCap)));
+  }
 
   try {
     await setDoc(subDocRef('permissions', safeId), payload);
@@ -584,7 +617,8 @@ export async function savePermissionToCloud(perm: ActionPermission): Promise<voi
 export async function saveCustomActionToCloud(action: CustomAction): Promise<void> {
   const safeId = sanitizeId(action.id, 64);
   const path = `households/${HOUSEHOLD_ID}/customActions/${safeId}`;
-  const payload = {
+  const scheduleDays = sanitizeActionScheduleDays(action.scheduleDays);
+  const payload: Record<string, unknown> = {
     id: safeId,
     label: clip(action.label, 80, 'กิจกรรมเพิ่มเติม') || 'กิจกรรมเพิ่มเติม',
     emoji: clip(action.emoji, 16, '⭐') || '⭐',
@@ -601,6 +635,24 @@ export async function saveCustomActionToCloud(action: CustomAction): Promise<voi
       : 'none',
     updatedAt: serverTimestamp(),
   };
+  if (scheduleDays) {
+    payload.scheduleDays = scheduleDays;
+  }
+  if (typeof action.fineEnabled === 'boolean') {
+    payload.fineEnabled = action.fineEnabled;
+  }
+  if (action.penaltyType && ['none', 'money', 'free_day'].includes(action.penaltyType)) {
+    payload.penaltyType = action.penaltyType;
+  }
+  if (action.fineStartTime && /^[0-2][0-9]:[0-5][0-9]$/.test(action.fineStartTime.trim())) {
+    payload.fineStartTime = action.fineStartTime.trim();
+  }
+  if (typeof action.finePerMinute === 'number' && Number.isFinite(action.finePerMinute)) {
+    payload.finePerMinute = Math.min(500, Math.max(1, Math.round(action.finePerMinute)));
+  }
+  if (typeof action.fineCap === 'number' && Number.isFinite(action.fineCap)) {
+    payload.fineCap = Math.min(5000, Math.max(0, Math.round(action.fineCap)));
+  }
 
   try {
     await setDoc(subDocRef('customActions', safeId), payload);
@@ -1225,6 +1277,10 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
             timestamp: String(v.timestamp ?? ''),
             lateMinutes: Number(v.lateMinutes ?? 0),
             fineAmount: Number(v.fineAmount ?? 0),
+            penaltyType:
+              v.penaltyType === 'none' || v.penaltyType === 'money' || v.penaltyType === 'free_day'
+                ? (v.penaltyType as ActionPenaltyType)
+                : undefined,
             finePaid: Boolean(v.finePaid),
             verifiedByAdmin: Boolean(v.verifiedByAdmin),
             verificationMethod:
@@ -1347,6 +1403,28 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
               typeof v.customTimeWindowLabel === 'string' && v.customTimeWindowLabel.trim()
                 ? v.customTimeWindowLabel
                 : undefined,
+            customScheduleDays: sanitizeActionScheduleDays(v.customScheduleDays),
+            customFineEnabled:
+              typeof v.customFineEnabled === 'boolean' ? v.customFineEnabled : undefined,
+            customPenaltyType:
+              v.customPenaltyType === 'none' ||
+              v.customPenaltyType === 'money' ||
+              v.customPenaltyType === 'free_day'
+                ? (v.customPenaltyType as ActionPenaltyType)
+                : undefined,
+            customFineStartTime:
+              typeof v.customFineStartTime === 'string' &&
+              /^[0-2][0-9]:[0-5][0-9]$/.test(v.customFineStartTime)
+                ? v.customFineStartTime
+                : undefined,
+            customFinePerMinute:
+              typeof v.customFinePerMinute === 'number' && Number.isFinite(v.customFinePerMinute)
+                ? v.customFinePerMinute
+                : undefined,
+            customFineCap:
+              typeof v.customFineCap === 'number' && Number.isFinite(v.customFineCap)
+                ? v.customFineCap
+                : undefined,
           };
         });
         handlers.onPermissions(map);
@@ -1376,11 +1454,27 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
             )
               ? v.scheduleType
               : 'everyday') as CustomAction['scheduleType'],
+            scheduleDays: sanitizeActionScheduleDays(v.scheduleDays),
             startTime: String(v.startTime ?? '08:00'),
             endTime: String(v.endTime ?? '20:00'),
             phoneEffect: (['none', 'stored', 'with_kid', 'charging_deposit'].includes(v.phoneEffect)
               ? v.phoneEffect
               : 'none') as CustomAction['phoneEffect'],
+            fineEnabled: typeof v.fineEnabled === 'boolean' ? v.fineEnabled : undefined,
+            penaltyType:
+              v.penaltyType === 'none' || v.penaltyType === 'money' || v.penaltyType === 'free_day'
+                ? (v.penaltyType as ActionPenaltyType)
+                : undefined,
+            fineStartTime:
+              typeof v.fineStartTime === 'string' && /^[0-2][0-9]:[0-5][0-9]$/.test(v.fineStartTime)
+                ? v.fineStartTime
+                : undefined,
+            finePerMinute:
+              typeof v.finePerMinute === 'number' && Number.isFinite(v.finePerMinute)
+                ? v.finePerMinute
+                : undefined,
+            fineCap:
+              typeof v.fineCap === 'number' && Number.isFinite(v.fineCap) ? v.fineCap : undefined,
           };
         });
         handlers.onCustomActions(actions);

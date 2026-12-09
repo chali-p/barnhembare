@@ -65,7 +65,7 @@ import {
   SHIFT_CODES_ORDER,
   WEEKLY_CAREGIVER_SCHEDULE,
 } from '../utils/caregiverSchedule';
-import { EffectiveClock } from '../utils/scheduleEngine';
+import { EffectiveClock, getHolidayBannerInfo } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { BearCaregiverCalendar } from './BearCaregiverCalendar';
@@ -848,7 +848,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                 )}
               </h2>
               <p className="text-xs text-[#7C4D33] mt-0.5 tabular-nums truncate">
-                {clock.dayName} {clock.thaiDateDisplay} · {clock.timeString} น.
+                {clock.dayName} {clock.thaiDateDisplay}
+                {(() => {
+                  const hb = getHolidayBannerInfo(clock, settings);
+                  return hb ? ` ${hb.shortTag}` : '';
+                })()} · {clock.timeString} น.
                 {isGateUnlocked &&
                   summary.nightWatchCaregiver &&
                   ` · ไนท์วอชคืนนี้: ${summary.nightWatchCaregiver.nickname}`}

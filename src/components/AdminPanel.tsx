@@ -31,7 +31,9 @@ import { ACTION_CATALOG, TEAM_META } from '../data/initialData';
 import {
   ActionDefinition,
   ActionId,
+  ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   AppSettings,
   AppStateData,
   BirthdayCakeDesign,
@@ -80,13 +82,23 @@ import {
   parseExcelFile,
 } from '../utils/excelSync';
 import {
+  addMinutesToHHMM,
+  BUILTIN_DEFAULT_FINE_CONFIG,
+  BUILTIN_DEFAULT_SCHEDULE_DAYS,
   BUILTIN_DEFAULT_TIME_WINDOWS,
   customActionToDefinition,
   EffectiveClock,
+  getBuiltInDefaultDayRuleNote,
+  getCustomActionDefaultScheduleDays,
+  getHolidayBannerInfo,
   pad2,
   resolveActionDefinition,
+  resolveActionPenaltyType,
+  resolveBuiltInFineConfig,
   THAI_DAY_SHORT,
 } from '../utils/scheduleEngine';
+import { ActionDaySelector } from './ActionDaySelector';
+import { ActionFineSelector } from './ActionFineSelector';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { AdminCaregiverTab } from './AdminCaregiverTab';
 import { AdminLineCameraTab } from './AdminLineCameraTab';
@@ -287,6 +299,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editActionTimeWindowLabel, setEditActionTimeWindowLabel] = useState('');
   const [editActionScheduleType, setEditActionScheduleType] =
     useState<CustomActionScheduleType>('everyday');
+  const [editActionScheduleDays, setEditActionScheduleDays] = useState<
+    ActionScheduleDayKey[] | undefined
+  >(undefined);
+  const [editActionFineEnabled, setEditActionFineEnabled] = useState(false);
+  const [editActionPenaltyType, setEditActionPenaltyType] = useState<ActionPenaltyType>('none');
+  const [editActionFineStartTime, setEditActionFineStartTime] = useState('07:21');
+  const [editActionFinePerMinute, setEditActionFinePerMinute] = useState(5);
+  const [editActionFineCap, setEditActionFineCap] = useState(0);
   const [editActionError, setEditActionError] = useState('');
   const [previewPhotoLog, setPreviewPhotoLog] = useState<CheckInLog | null>(null);
   const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null);
@@ -788,7 +808,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setEditActionStartTime(ca.startTime);
       setEditActionEndTime(ca.endTime);
       setEditActionScheduleType(ca.scheduleType);
+      setEditActionScheduleDays(ca.scheduleDays);
       setEditActionTimeWindowLabel('');
+      const resolvedCustomPenalty = resolveActionPenaltyType(ca.fineEnabled, ca.penaltyType);
+      setEditActionPenaltyType(resolvedCustomPenalty);
+      setEditActionFineEnabled(resolvedCustomPenalty !== 'none');
+      setEditActionFineStartTime(ca.fineStartTime || ca.endTime);
+      setEditActionFinePerMinute(ca.finePerMinute ?? 5);
+      setEditActionFineCap(ca.fineCap ?? 0);
     } else {
       const builtInId = def.id as BuiltInActionId;
       const perm = permissions[builtInId];
@@ -796,6 +823,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         startTime: '08:00',
         endTime: '20:00',
       };
+      const resolvedFine = resolveBuiltInFineConfig(builtInId, perm);
       setEditingActionId(builtInId);
       setEditActionLabel(perm?.customLabel || ACTION_CATALOG[builtInId].label);
       setEditActionDescription(perm?.customDescription || ACTION_CATALOG[builtInId].description);
@@ -805,6 +833,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
       );
       setEditActionScheduleType('everyday');
+      setEditActionScheduleDays(perm?.customScheduleDays);
+      setEditActionPenaltyType(resolvedFine.penaltyType);
+      setEditActionFineEnabled(resolvedFine.enabled);
+      setEditActionFineStartTime(resolvedFine.startTime);
+      setEditActionFinePerMinute(resolvedFine.perMinute);
+      setEditActionFineCap(resolvedFine.cap);
     }
   };
 
@@ -818,6 +852,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const trimmedDesc = editActionDescription.trim();
     const start = editActionStartTime.trim();
     const end = editActionEndTime.trim();
+    const fineStart = editActionFineStartTime.trim();
+    const finePerMin = Math.min(500, Math.max(1, Math.round(editActionFinePerMinute || 5)));
+    const fineCap = Math.min(5000, Math.max(0, Math.round(editActionFineCap || 0)));
 
     if (!trimmedLabel) {
       setEditActionError('กรุณากรอกชื่อปุ่มคำสั่ง');
@@ -825,6 +862,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     if (!/^[0-2][0-9]:[0-5][0-9]$/.test(start) || !/^[0-2][0-9]:[0-5][0-9]$/.test(end)) {
       setEditActionError('กรุณาระบุเวลาเริ่มและเวลาสิ้นสุดให้ถูกต้อง (เช่น 08:00)');
+      return;
+    }
+    const hasPenalty = editActionPenaltyType !== 'none';
+    if (hasPenalty && !/^[0-2][0-9]:[0-5][0-9]$/.test(fineStart)) {
+      setEditActionError('กรุณาระบุเวลาเริ่มคิดบทลงโทษสายให้ถูกต้อง (เช่น 07:21)');
       return;
     }
 
@@ -838,12 +880,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         startTime: start,
         endTime: end,
         scheduleType: editActionScheduleType,
+        scheduleDays: editActionScheduleDays,
+        fineEnabled: hasPenalty,
+        penaltyType: editActionPenaltyType,
+        fineStartTime: fineStart,
+        finePerMinute: finePerMin,
+        fineCap,
       });
     } else {
       const builtInId = def.id as BuiltInActionId;
       const currentPerm = getPermissionOrDefault(builtInId);
       const base = ACTION_CATALOG[builtInId];
       const defaultTimes = BUILTIN_DEFAULT_TIME_WINDOWS[builtInId];
+      const defaultFine = BUILTIN_DEFAULT_FINE_CONFIG[builtInId];
       const trimmedTimeLabel = editActionTimeWindowLabel.trim();
 
       const timesChanged =
@@ -855,6 +904,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           ? `${start}–${end} น.`
           : undefined;
 
+      const fineChanged =
+        editActionPenaltyType !== defaultFine.penaltyType ||
+        fineStart !== defaultFine.startTime ||
+        finePerMin !== defaultFine.perMinute ||
+        fineCap !== defaultFine.cap;
+
       onUpdatePermission(builtInId, {
         ...currentPerm,
         customLabel: trimmedLabel !== base.label ? trimmedLabel.slice(0, 100) : undefined,
@@ -863,6 +918,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
+        customScheduleDays: editActionScheduleDays,
+        customFineEnabled: fineChanged ? hasPenalty : undefined,
+        customPenaltyType: fineChanged ? editActionPenaltyType : undefined,
+        customFineStartTime: fineChanged ? fineStart : undefined,
+        customFinePerMinute: fineChanged ? finePerMin : undefined,
+        customFineCap: fineChanged ? fineCap : undefined,
       });
     }
 
@@ -902,7 +963,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               )}
             </h1>
             <p className="text-[11px] @tablet:text-xs text-[#7C4D33] tabular-nums truncate">
-              เวลาในระบบ: {clock.dayName} {clock.thaiDateDisplay} · {clock.timeWithSeconds} น.
+              เวลาในระบบ: {clock.dayName} {clock.thaiDateDisplay}
+              {(() => {
+                const hb = getHolidayBannerInfo(clock, settings);
+                return hb ? ` ${hb.shortTag}` : '';
+              })()} · {clock.timeWithSeconds} น.
               {clock.isMocked ? ' (กำลังจำลองเวลา)' : ' (เวลาจริง)'}
             </p>
           </div>
@@ -1579,26 +1644,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="pt-3 border-t border-[#FCE7F3] space-y-3">
                   <div>
                     <div className="font-display font-semibold text-sm text-[#4A2511]">
-                      เวลาตัดสายปุ่มไปโรงเรียน (ปรับนาทีละ 5 บ.)
+                      เวลาเริ่มปรับเงินปุ่มไปโรงเรียน (แก้ไขแยกได้ทุกคำสั่งที่แท็บสิทธิ์ปุ่มคำสั่ง)
                     </div>
                     <p className="text-xs text-[#7C4D33]">
-                      เด็กเล็กเพดาน 20 บ. (06:45–07:01 น.) · เด็กโตเพดาน 50 บ. (07:10–07:21 น.)
+                      เด็กเล็กเริ่มปรับ {resolveBuiltInFineConfig('go_school_junior', permissions['go_school_junior']).startTime} น. (เพดาน 20 บ.) · เด็กโตเริ่มปรับ {resolveBuiltInFineConfig('go_school_senior', permissions['go_school_senior']).startTime} น. (เพดาน 50 บ.)
                     </p>
                   </div>
                   <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3">
                     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A]">
                       <label htmlFor="school-cutoff-junior" className="text-xs font-semibold text-[#4A2511]">
-                        เด็กเล็กไม่เกิน
+                        เด็กเล็กเริ่มปรับตั้งแต่
                       </label>
                       <input
                         id="school-cutoff-junior"
                         type="time"
-                        value={settings.schoolJuniorCutoff}
+                        value={resolveBuiltInFineConfig('go_school_junior', permissions['go_school_junior']).startTime}
                         onChange={(e) => {
-                          if (!e.target.value) return;
+                          const val = e.target.value;
+                          if (!val) return;
+                          const curr = getPermissionOrDefault('go_school_junior');
+                          const resolvedPenalty =
+                            curr.customPenaltyType && curr.customPenaltyType !== 'none'
+                              ? curr.customPenaltyType
+                              : 'money';
+                          onUpdatePermission('go_school_junior', {
+                            ...curr,
+                            customFineEnabled: true,
+                            customPenaltyType: resolvedPenalty,
+                            customFineStartTime: val,
+                          });
                           onUpdateSettings((prev) => ({
                             ...prev,
-                            schoolJuniorCutoff: e.target.value,
+                            schoolJuniorCutoff: addMinutesToHHMM(val, -1),
                           }));
                         }}
                         className="h-9 px-2.5 rounded-xl border border-[#FBCFE8] bg-white font-mono font-semibold text-sm text-[#4A2511]"
@@ -1606,17 +1683,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FDF2F8] border border-[#FBCFE8]">
                       <label htmlFor="school-cutoff-senior" className="text-xs font-semibold text-[#4A2511]">
-                        เด็กโตไม่เกิน
+                        เด็กโตเริ่มปรับตั้งแต่
                       </label>
                       <input
                         id="school-cutoff-senior"
                         type="time"
-                        value={settings.schoolSeniorCutoff}
+                        value={resolveBuiltInFineConfig('go_school_senior', permissions['go_school_senior']).startTime}
                         onChange={(e) => {
-                          if (!e.target.value) return;
+                          const val = e.target.value;
+                          if (!val) return;
+                          const curr = getPermissionOrDefault('go_school_senior');
+                          const resolvedPenalty =
+                            curr.customPenaltyType && curr.customPenaltyType !== 'none'
+                              ? curr.customPenaltyType
+                              : 'money';
+                          onUpdatePermission('go_school_senior', {
+                            ...curr,
+                            customFineEnabled: true,
+                            customPenaltyType: resolvedPenalty,
+                            customFineStartTime: val,
+                          });
                           onUpdateSettings((prev) => ({
                             ...prev,
-                            schoolSeniorCutoff: e.target.value,
+                            schoolSeniorCutoff: addMinutesToHHMM(val, -1),
                           }));
                         }}
                         className="h-9 px-2.5 rounded-xl border border-[#FBCFE8] bg-white font-mono font-semibold text-sm text-[#4A2511]"
@@ -1877,6 +1966,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
                           {def.timeWindowLabel}
                         </p>
+                        {def.scheduleDaysLabel && (
+                          <p className="text-[11px] font-semibold text-[#9D174D] mt-0.5">
+                            เปิดวัน: {def.scheduleDaysLabel}
+                          </p>
+                        )}
+                        {def.fineConfig?.enabled &&
+                          (def.fineConfig.penaltyType === 'free_day' ? (
+                            <p className="text-[11px] font-semibold text-[#BE123C] mt-0.5 tabular-nums">
+                              หักวันฟรีเดย์ตั้งแต่ {def.fineConfig.startTime} น. (ไม่หักเงิน)
+                            </p>
+                          ) : (
+                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5 tabular-nums">
+                              ปรับเงินตั้งแต่ {def.fineConfig.startTime} น. · {def.fineConfig.perMinute}{' '}
+                              บ./นาที
+                              {def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''}
+                            </p>
+                          ))}
                         {def.description && (
                           <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
                             {def.description}
@@ -1977,7 +2083,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               perm.customDescription ||
                               perm.customStartTime ||
                               perm.customEndTime ||
-                              perm.customTimeWindowLabel) && (
+                              perm.customTimeWindowLabel ||
+                              Array.isArray(perm.customScheduleDays) ||
+                              perm.customFineEnabled !== undefined ||
+                              perm.customPenaltyType !== undefined ||
+                              perm.customFineStartTime ||
+                              perm.customFinePerMinute !== undefined ||
+                              perm.customFineCap !== undefined) && (
                               <button
                                 type="button"
                                 onClick={() => resetBuiltInAction(actionId as BuiltInActionId)}
@@ -2059,10 +2171,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             </div>
                           </div>
 
+                          <ActionDaySelector
+                            value={editActionScheduleDays}
+                            defaultDays={
+                              def.isCustom
+                                ? getCustomActionDefaultScheduleDays(editActionScheduleType)
+                                : BUILTIN_DEFAULT_SCHEDULE_DAYS[actionId as BuiltInActionId] ?? []
+                            }
+                            defaultHint={def.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
+                            systemRuleNote={
+                              def.isCustom
+                                ? undefined
+                                : getBuiltInDefaultDayRuleNote(actionId as BuiltInActionId)
+                            }
+                            onChange={setEditActionScheduleDays}
+                          />
+
+                          <ActionFineSelector
+                            enabled={editActionFineEnabled}
+                            penaltyType={editActionPenaltyType}
+                            fineStartTime={editActionFineStartTime}
+                            perMinute={editActionFinePerMinute}
+                            cap={editActionFineCap}
+                            buttonStartTime={editActionStartTime}
+                            buttonEndTime={editActionEndTime}
+                            isAlwaysAvailable={def.isCustom && editActionScheduleType === 'always'}
+                            onChange={(next) => {
+                              setEditActionFineEnabled(next.enabled);
+                              setEditActionPenaltyType(next.penaltyType);
+                              setEditActionFineStartTime(next.fineStartTime);
+                              setEditActionFinePerMinute(next.perMinute);
+                              setEditActionFineCap(next.cap);
+                            }}
+                          />
+
                           {def.isCustom ? (
                             <div>
                               <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                วันแสดงผลปุ่ม
+                                รูปแบบการแสดงเวลา
                               </label>
                               <select
                                 value={editActionScheduleType}
@@ -2189,24 +2335,60 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         })}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-3 @tablet:grid-cols-4 gap-1.5">
-                        {members.map((kid) => {
-                          const checked = perm.allowedMemberIds.includes(kid.id);
-                          return (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#7C4D33]">
+                            เลือกเฉพาะน้องที่มีสิทธิ์กดปุ่มนี้ ({perm.allowedMemberIds.length}/{members.length} คน)
+                          </span>
+                          <div className="flex items-center gap-2">
                             <button
-                              key={kid.id}
                               type="button"
-                              onClick={() => togglePermissionMember(actionId, kid.id)}
-                              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                                checked
-                                  ? 'bg-[#F472B6] border-[#F472B6] text-white'
-                                  : 'bg-[#FFFBEB] border-[#FDE68A] text-[#7C4D33]'
-                              }`}
+                              onClick={() =>
+                                onUpdatePermission(actionId, {
+                                  ...perm,
+                                  mode: 'individual',
+                                  allowedMemberIds: members.map((m) => m.id),
+                                })
+                              }
+                              className="text-xs font-semibold text-[#DB2777] hover:underline cursor-pointer"
                             >
-                              <span className="truncate">{kid.nickname}</span>
+                              เลือกทุกคน
                             </button>
-                          );
-                        })}
+                            <span className="text-[#F9A8D4]" aria-hidden="true">·</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdatePermission(actionId, {
+                                  ...perm,
+                                  mode: 'individual',
+                                  allowedMemberIds: [],
+                                })
+                              }
+                              className="text-xs font-semibold text-[#7C4D33] hover:underline cursor-pointer"
+                            >
+                              ล้างทั้งหมด
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 @tablet:grid-cols-4 gap-1.5">
+                          {members.map((kid) => {
+                            const checked = perm.allowedMemberIds.includes(kid.id);
+                            return (
+                              <button
+                                key={kid.id}
+                                type="button"
+                                onClick={() => togglePermissionMember(actionId, kid.id)}
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                                  checked
+                                    ? 'bg-[#F472B6] border-[#F472B6] text-white'
+                                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#7C4D33]'
+                                }`}
+                              >
+                                <span className="truncate">{kid.nickname}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -2985,6 +3167,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     สาย {log.lateMinutes} นาที · ปรับ {log.fineAmount} บ.
                                     {log.finePaid ? ' (ชำระแล้ว)' : ''}
                                   </span>
+                                ) : log.penaltyType === 'free_day' && log.lateMinutes > 0 ? (
+                                  <span className="font-semibold text-[#BE123C]">
+                                    สาย {log.lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)
+                                  </span>
                                 ) : log.verifiedByAdmin ? (
                                   <span>พี่เลี้ยงช่วยกดยืนยัน</span>
                                 ) : (
@@ -3350,6 +3536,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onLockOffHoursSummary={onLockOffHoursSummary}
             onDeleteOffHoursSummary={onDeleteOffHoursSummary}
             onOpenOffHours={onOpenOffHours}
+            onOpenPermissionsTab={() => setActiveTab('permissions')}
           />
         )}
       </main>

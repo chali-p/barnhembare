@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
   Camera,
   CheckCircle2,
   ChevronRight,
@@ -8,7 +9,6 @@ import {
   KeyRound,
   LayoutGrid,
   Lock,
-  Settings,
   Shirt,
   Sparkles,
   UserCheck,
@@ -31,6 +31,7 @@ import { LaundryScheduleInfo } from '../utils/laundrySchedule';
 import {
   ActiveScheduleContext,
   EffectiveClock,
+  getHolidayBannerInfo,
   hasDoneActionToday,
   isMemberAllowedForAction,
 } from '../utils/scheduleEngine';
@@ -66,7 +67,7 @@ interface DynamicActionGridProps {
     member: Member,
     preferredMethod: 'pin' | 'camera'
   ) => void;
-  onConfigureActionPermission: (action: ActionDefinition) => void;
+  onConfigureActionPermission?: (action: ActionDefinition) => void;
   onOpenLaundrySchedule: () => void;
   onOpenKidExtras: () => void;
   onOpenFestivalPicker?: () => void;
@@ -90,13 +91,16 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   schoolSeniorCutoff,
   onSelectAction,
   onSelectMemberForAction,
-  onConfigureActionPermission,
   onOpenLaundrySchedule,
   onOpenKidExtras,
   onOpenFestivalPicker,
 }) => {
   const palette = activeFestival.palette;
   const penaltyMembers = members.filter((m) => m.noFreeDayPenalty);
+  const holidayBanner = useMemo(
+    () => getHolidayBannerInfo(clock, settings),
+    [clock, settings]
+  );
 
   const caregiverTodaySummary = useMemo(() => {
     const evalResult = evaluateCaregiverStatuses(
@@ -188,37 +192,52 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             </div>
           )}
 
-          <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[#1D2D26]">
-            <h2 className="font-display font-bold text-base @tablet:text-xl text-[#1D2D26] inline-flex items-center gap-1.5">
-              <Clock
-                className="w-4 h-4 @tablet:w-5 @tablet:h-5 shrink-0 self-center"
-                style={{ color: palette.primaryTextHex }}
-              />
-              <span>
-                ปุ่มคำสั่ง · {clock.dayName} {clock.thaiDateDisplay}
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[#1D2D26]">
+              <h2 className="font-display font-bold text-base @tablet:text-xl text-[#1D2D26] inline-flex items-center gap-1.5">
+                <Clock
+                  className="w-4 h-4 @tablet:w-5 @tablet:h-5 shrink-0 self-center"
+                  style={{ color: palette.primaryTextHex }}
+                />
+                <span>
+                  ปุ่มคำสั่ง · {clock.dayName} {clock.thaiDateDisplay}
+                </span>
+              </h2>
+              <span style={{ color: palette.cardBorderHex }} aria-hidden="true">
+                ·
               </span>
-            </h2>
-            <span style={{ color: palette.cardBorderHex }} aria-hidden="true">
-              ·
-            </span>
-            <span
-              className="font-mono font-bold text-base @tablet:text-xl tabular-nums"
-              style={{ color: palette.primaryTextHex }}
-            >
-              {clock.timeWithSeconds} น.
-            </span>
-            {schedule.nextActivityAnnouncement && (
-              <>
-                <span style={{ color: palette.softBorderHex }} aria-hidden="true">
-                  ·
-                </span>
-                <span
-                  className="font-display font-semibold text-xs @tablet:text-sm"
-                  style={{ color: palette.accentTextHex }}
-                >
-                  {schedule.nextActivityAnnouncement}
-                </span>
-              </>
+              <span
+                className="font-mono font-bold text-base @tablet:text-xl tabular-nums"
+                style={{ color: palette.primaryTextHex }}
+              >
+                {clock.timeWithSeconds} น.
+              </span>
+              {schedule.nextActivityAnnouncement && (
+                <>
+                  <span style={{ color: palette.softBorderHex }} aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className="font-display font-semibold text-xs @tablet:text-sm"
+                    style={{ color: palette.accentTextHex }}
+                  >
+                    {schedule.nextActivityAnnouncement}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {holidayBanner && (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-display font-bold ${
+                  holidayBanner.isHolidayToday
+                    ? 'bg-[#FFF7ED] border-[#FDBA74] text-[#C2410C]'
+                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                }`}
+              >
+                <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                <span>{holidayBanner.badgeLabel}</span>
+              </div>
             )}
           </div>
         </div>
@@ -462,10 +481,14 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                       >
                         {permissions[action.id]?.customDescription
                           ? action.description
-                          : action.id === 'go_school_junior'
-                          ? `ตรงเวลา ≤ ${schoolJuniorCutoff} น. · สายนาทีละ 5 บ. (เด็กเล็กเพดาน 20 บ.)`
-                          : action.id === 'go_school_senior'
-                          ? `ตรงเวลา ≤ ${schoolSeniorCutoff} น. · สายนาทีละ 5 บ. (เด็กโตเพดาน 50 บ.)`
+                          : action.fineConfig?.enabled
+                          ? action.fineConfig.penaltyType === 'free_day'
+                            ? `ตรงเวลาก่อน ${action.fineConfig.startTime} น. · กดตั้งแต่ ${action.fineConfig.startTime} น. หักวันฟรีเดย์ (ไม่หักเงิน)`
+                            : `ตรงเวลาก่อน ${action.fineConfig.startTime} น. · เริ่มปรับ ${action.fineConfig.startTime} น. นาทีละ ${action.fineConfig.perMinute} บ.${
+                                action.fineConfig.cap > 0
+                                  ? ` (เพดาน ${action.fineConfig.cap} บ.)`
+                                  : ''
+                              }`
                           : action.description}
                       </p>
                       <div
@@ -474,7 +497,16 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                         }`}
                       >
                         <span>
-                          ช่วงเวลา {action.timeWindowLabel} · เช็คอินแล้ว {counts.completed}/{counts.total} คน
+                          ช่วงเวลา {action.timeWindowLabel}
+                          {!action.isCustom && action.scheduleDaysLabel
+                            ? ` · เฉพาะวัน ${action.scheduleDaysLabel}`
+                            : ''}
+                          {action.fineConfig?.enabled
+                            ? action.fineConfig.penaltyType === 'free_day'
+                              ? ` · หักฟรีเดย์ ${action.fineConfig.startTime} น.`
+                              : ` · ปรับสาย ${action.fineConfig.startTime} น.`
+                            : ''}{' '}
+                          · เช็คอินแล้ว {counts.completed}/{counts.total} คน
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1">
@@ -526,20 +558,6 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onConfigureActionPermission(action)}
-                      aria-label={`ตั้งค่าผู้มีสิทธิ์กดปุ่ม ${action.shortLabel}`}
-                      title="เลือกรายชื่อผู้มีสิทธิ์กดปุ่มนี้"
-                      className={`h-10 px-2.5 rounded-2xl flex items-center justify-center gap-1.5 text-xs font-display font-semibold transition-colors cursor-pointer ${
-                        isPrimaryForest
-                          ? 'bg-white/15 hover:bg-white/25 text-white'
-                          : 'bg-white hover:bg-[#FCE7F3] border border-[#F5D0E0] text-[#9D174D]'
-                      }`}
-                    >
-                      <Settings className="w-4 h-4 shrink-0" />
-                      <span className="hidden @tablet:inline">เลือกรายชื่อสิทธิ์</span>
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => onSelectAction(action)}
                       aria-label={`เปิดปุ่ม ${action.shortLabel}`}
                       className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-transform duration-150 group-hover:translate-x-0.5 cursor-pointer ${
@@ -557,7 +575,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                 <div className="p-3.5 @tablet:p-4 bg-[#FAFCFB] flex-1 space-y-3.5">
                   {eligibleMembers.length === 0 ? (
                     <div className="text-center py-5 text-[#52645B] text-xs @tablet:text-sm">
-                      ยังไม่มีรายชื่อที่มีสิทธิ์กดปุ่มนี้ (พี่เลี้ยงตั้งค่าเพิ่มได้ที่ปุ่มเลือกรายชื่อสิทธิ์ด้านบน)
+                      ยังไม่มีรายชื่อที่มีสิทธิ์กดปุ่มนี้ (ตั้งค่าเพิ่มได้ที่หน้าผู้จัดการ หรือพี่เลี้ยง → แท็บ สิทธิ์ปุ่มคำสั่ง)
                     </div>
                   ) : (
                     TEAM_ORDER.map((teamId) => {
@@ -662,7 +680,15 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                                         }`}
                                       >
                                         {alreadyDone
-                                          ? `เช็คอินแล้ว${todayLog ? ` ${todayLog.timeString} น.` : ''}`
+                                          ? `เช็คอินแล้ว${todayLog ? ` ${todayLog.timeString} น.` : ''}${
+                                              todayLog && todayLog.fineAmount > 0
+                                                ? ` (ปรับ ${todayLog.fineAmount} บ.)`
+                                                : todayLog &&
+                                                  todayLog.penaltyType === 'free_day' &&
+                                                  todayLog.lateMinutes > 0
+                                                ? ' (หักฟรีเดย์)'
+                                                : ''
+                                            }`
                                           : missingUniform
                                           ? 'ต้องตรวจชุดก่อน'
                                           : `${kid.fullName} · แตะกด`}

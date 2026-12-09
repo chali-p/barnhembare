@@ -117,10 +117,12 @@ import { routineRepository } from './services/storageRepository';
 import {
   ActionDefinition,
   ActionId,
+  ActionPenaltyType,
   ActionPermission,
   AppSettings,
   AppStateData,
   BirthdayCakeDesign,
+  BuiltInActionId,
   Caregiver,
   CaregiverLeaveRequest,
   CaregiverLeaveUpdatePatch,
@@ -149,9 +151,11 @@ import {
 import { resolveActiveBearFestival } from './utils/bearFestivals';
 import { getLaundryScheduleForDate } from './utils/laundrySchedule';
 import {
-  calculateSchoolLateFee,
+  calculateActionLateFee,
   getActiveSchedule,
   getEffectiveClock,
+  resolveActionPenaltyType,
+  resolveBuiltInFineConfig,
 } from './utils/scheduleEngine';
 
 export default function App() {
@@ -512,18 +516,53 @@ export default function App() {
       const method = meta?.method ?? 'pin';
       let lateMinutes = 0;
       let fineAmount = 0;
+      let penaltyType: ActionPenaltyType = 'none';
+      let deductFreeDay = false;
       let note = '';
 
-      if (targetAction.id === 'go_school_junior') {
-        const fee = calculateSchoolLateFee(clock, member, state.settings.schoolJuniorCutoff);
+      const matchedCustom = state.customActions.find((ca) => ca.id === targetAction.id);
+      const effectiveFineConfig = targetAction.isCustom
+        ? matchedCustom?.fineEnabled
+          ? {
+              enabled: true,
+              penaltyType: resolveActionPenaltyType(
+                matchedCustom.fineEnabled,
+                matchedCustom.penaltyType
+              ),
+              startTime: matchedCustom.fineStartTime || matchedCustom.endTime,
+              perMinute: matchedCustom.finePerMinute ?? 5,
+              cap: matchedCustom.fineCap ?? 0,
+            }
+          : targetAction.fineConfig
+        : resolveBuiltInFineConfig(
+            targetAction.id as BuiltInActionId,
+            state.permissions[targetAction.id]
+          );
+
+      if (effectiveFineConfig?.enabled) {
+        const fee = calculateActionLateFee(
+          clock,
+          member,
+          effectiveFineConfig,
+          targetAction.resolvedStartTime,
+          targetAction.resolvedEndTime
+        );
         lateMinutes = fee.lateMinutes;
         fineAmount = fee.fineAmount;
-        note = lateMinutes === 0 ? 'เด็กเล็กไปโรงเรียนตรงเวลา' : `สาย ${lateMinutes} นาที`;
-      } else if (targetAction.id === 'go_school_senior') {
-        const fee = calculateSchoolLateFee(clock, member, state.settings.schoolSeniorCutoff);
-        lateMinutes = fee.lateMinutes;
-        fineAmount = fee.fineAmount;
-        note = lateMinutes === 0 ? 'เด็กโตไปโรงเรียนตรงเวลา' : `สาย ${lateMinutes} นาที`;
+        penaltyType = fee.penaltyType;
+        deductFreeDay = fee.deductFreeDay;
+        const baseNote =
+          lateMinutes === 0
+            ? `${targetAction.shortLabel} ตรงเวลา (ก่อน ${effectiveFineConfig.startTime} น.)`
+            : penaltyType === 'free_day'
+            ? `สาย ${lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)`
+            : `สาย ${lateMinutes} นาที (เริ่มปรับ ${effectiveFineConfig.startTime} น.)`;
+        note =
+          method === 'camera'
+            ? `${baseNote} · ภาพถ่ายกล้อง`
+            : method === 'no_pin'
+            ? `${baseNote} · กดชื่ออย่างเดียว`
+            : baseNote;
       } else if (targetAction.id === 'homework_extend') {
         note = 'ได้รับสิทธิ์คืนมือถือ 22:45 น.';
       } else if (targetAction.id === 'deposit_charge') {
@@ -536,7 +575,6 @@ export default function App() {
 
       // Determine updated phone status based on the action
       let nextPhoneStatus: PhoneStatus = member.phoneStatus;
-      const matchedCustom = state.customActions.find((ca) => ca.id === targetAction.id);
       if (matchedCustom) {
         if (matchedCustom.phoneEffect !== 'none') {
           nextPhoneStatus = matchedCustom.phoneEffect;
@@ -558,6 +596,11 @@ export default function App() {
         nextPhoneStatus = 'charging_deposit';
       }
 
+      const nextNoFreeDayPenalty = deductFreeDay ? true : member.noFreeDayPenalty;
+      const nextPenaltyNote = deductFreeDay
+        ? `สาย ${targetAction.shortLabel} (${clock.dateKey} ${clock.timeString} น.)`
+        : member.penaltyNote;
+
       const photoThumb = meta?.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
         : undefined;
@@ -578,6 +621,7 @@ export default function App() {
         timestamp: new Date(Date.now() + internetTimeOffsetMs).toISOString(),
         lateMinutes,
         fineAmount,
+        penaltyType: effectiveFineConfig?.enabled ? penaltyType : 'none',
         finePaid: false,
         verifiedByAdmin,
         verificationMethod: method,
@@ -601,19 +645,36 @@ export default function App() {
         return {
           ...prev,
           members: prev.members.map((m) =>
-            m.id === member.id ? { ...m, phoneStatus: nextPhoneStatus } : m
+            m.id === member.id
+              ? {
+                  ...m,
+                  phoneStatus: nextPhoneStatus,
+                  noFreeDayPenalty: nextNoFreeDayPenalty,
+                  penaltyNote: nextPenaltyNote,
+                }
+              : m
           ),
           logs: [newLog, ...prunedPrevLogs],
         };
       });
 
-      // Sync new check-in log and updated phone status to Firebase Firestore in real time
+      // Sync new check-in log and updated phone/penalty status to Firebase Firestore in real time
       void saveCheckInLogToCloud(newLog);
-      if (nextPhoneStatus !== member.phoneStatus) {
-        void saveMemberToCloud({ ...member, phoneStatus: nextPhoneStatus });
+      if (nextPhoneStatus !== member.phoneStatus || deductFreeDay) {
+        void saveMemberToCloud({
+          ...member,
+          phoneStatus: nextPhoneStatus,
+          noFreeDayPenalty: nextNoFreeDayPenalty,
+          penaltyNote: nextPenaltyNote,
+        });
       }
 
-      const fineText = fineAmount > 0 ? ` (สาย ${lateMinutes} นาที · ค่าปรับ ${fineAmount} บ.)` : '';
+      const fineText =
+        fineAmount > 0
+          ? ` (สาย ${lateMinutes} นาที · ค่าปรับ ${fineAmount} บ.)`
+          : deductFreeDay
+          ? ` (สาย ${lateMinutes} นาที · หักวันฟรีเดย์ · ไม่หักเงิน)`
+          : '';
       setToastMessage(
         `${member.nickname} บันทึก "${targetAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
       );
@@ -648,8 +709,7 @@ export default function App() {
       internetTimeOffsetMs,
       hasZeroLoginWebhook,
       state.settings.googleSheetWebhookUrl,
-      state.settings.schoolJuniorCutoff,
-      state.settings.schoolSeniorCutoff,
+      state.permissions,
       state.customActions,
     ]
   );
@@ -2858,7 +2918,6 @@ export default function App() {
                       setSelectedAction(action);
                     }}
                     onSelectMemberForAction={handleSelectMemberForAction}
-                    onConfigureActionPermission={(action) => setPermissionConfigAction(action)}
                     onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
                     onOpenKidExtras={() => setKidExtrasOpen(true)}
                     onOpenFestivalPicker={() => setFestivalModalOpen(true)}

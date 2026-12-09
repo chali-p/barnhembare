@@ -213,6 +213,7 @@ service cloud.firestore {
           'timestamp',
           'lateMinutes',
           'fineAmount',
+          'penaltyType',
           'finePaid',
           'verifiedByAdmin',
           'verificationMethod',
@@ -232,6 +233,7 @@ service cloud.firestore {
         && data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 40
         && data.lateMinutes is number && data.lateMinutes >= 0 && data.lateMinutes <= 1440
         && data.fineAmount is number && data.fineAmount >= 0 && data.fineAmount <= 5000
+        && (!('penaltyType' in data) || data.penaltyType in ['none', 'money', 'free_day'])
         && isOptionalBool(data, 'finePaid')
         && isOptionalBool(data, 'verifiedByAdmin')
         && (!('verificationMethod' in data) || data.verificationMethod in ['no_pin', 'pin', 'camera'])
@@ -378,6 +380,12 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidScheduleDayList(days) {
+      return days is list
+        && days.size() <= 8
+        && days.hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'holiday']);
+    }
+
     function isValidActionPermission(data, actionId) {
       return data.keys().hasAll([
           'actionId',
@@ -398,6 +406,12 @@ service cloud.firestore {
           'customStartTime',
           'customEndTime',
           'customTimeWindowLabel',
+          'customScheduleDays',
+          'customFineEnabled',
+          'customPenaltyType',
+          'customFineStartTime',
+          'customFinePerMinute',
+          'customFineCap',
           'updatedAt'
         ])
         && data.actionId == actionId
@@ -415,6 +429,12 @@ service cloud.firestore {
         && (!('customStartTime' in data) || isValidTimeHHMM(data.customStartTime))
         && (!('customEndTime' in data) || isValidTimeHHMM(data.customEndTime))
         && isOptionalString(data, 'customTimeWindowLabel', 80)
+        && (!('customScheduleDays' in data) || isValidScheduleDayList(data.customScheduleDays))
+        && isOptionalBool(data, 'customFineEnabled')
+        && (!('customPenaltyType' in data) || data.customPenaltyType in ['none', 'money', 'free_day'])
+        && (!('customFineStartTime' in data) || isValidTimeHHMM(data.customFineStartTime))
+        && (!('customFinePerMinute' in data) || (data.customFinePerMinute is number && data.customFinePerMinute >= 1 && data.customFinePerMinute <= 500))
+        && (!('customFineCap' in data) || (data.customFineCap is number && data.customFineCap >= 0 && data.customFineCap <= 5000))
         && data.updatedAt is timestamp;
     }
 
@@ -436,9 +456,15 @@ service cloud.firestore {
           'emoji',
           'description',
           'scheduleType',
+          'scheduleDays',
           'startTime',
           'endTime',
           'phoneEffect',
+          'fineEnabled',
+          'penaltyType',
+          'fineStartTime',
+          'finePerMinute',
+          'fineCap',
           'updatedAt'
         ])
         && data.id == actionId
@@ -447,9 +473,15 @@ service cloud.firestore {
         && data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16
         && data.description is string && data.description.size() <= 160
         && data.scheduleType in ['always', 'everyday', 'school_weekdays', 'weekends_holidays']
+        && (!('scheduleDays' in data) || isValidScheduleDayList(data.scheduleDays))
         && isValidTimeHHMM(data.startTime)
         && isValidTimeHHMM(data.endTime)
         && data.phoneEffect in ['none', 'stored', 'with_kid', 'charging_deposit']
+        && isOptionalBool(data, 'fineEnabled')
+        && (!('penaltyType' in data) || data.penaltyType in ['none', 'money', 'free_day'])
+        && (!('fineStartTime' in data) || isValidTimeHHMM(data.fineStartTime))
+        && (!('finePerMinute' in data) || (data.finePerMinute is number && data.finePerMinute >= 1 && data.finePerMinute <= 500))
+        && (!('fineCap' in data) || (data.fineCap is number && data.fineCap >= 0 && data.fineCap <= 5000))
         && data.updatedAt is timestamp;
     }
 
@@ -912,6 +944,12 @@ service cloud.firestore {
               'customStartTime',
               'customEndTime',
               'customTimeWindowLabel',
+              'customScheduleDays',
+              'customFineEnabled',
+              'customPenaltyType',
+              'customFineStartTime',
+              'customFinePerMinute',
+              'customFineCap',
               'updatedAt'
             ])
           );
@@ -937,9 +975,15 @@ service cloud.firestore {
               'emoji',
               'description',
               'scheduleType',
+              'scheduleDays',
               'startTime',
               'endTime',
               'phoneEffect',
+              'fineEnabled',
+              'penaltyType',
+              'fineStartTime',
+              'finePerMinute',
+              'fineCap',
               'updatedAt'
             ])
           );

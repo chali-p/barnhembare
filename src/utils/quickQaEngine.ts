@@ -15,8 +15,10 @@ import {
 import { getLaundryScheduleForDate, getNextDayDateKey } from './laundrySchedule';
 import {
   ActiveScheduleContext,
+  BUILTIN_DEFAULT_TIME_WINDOWS,
   EffectiveClock,
   getMemberTodayLogs,
+  resolveBuiltInFineConfig,
 } from './scheduleEngine';
 import { formatThaiDateDisplay, parseDateKey } from './thaiHolidays';
 
@@ -690,15 +692,38 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
             .join(', ')}`
         : ' ตอนนี้ยังไม่มีใครค้างค่าปรับเลยนะ เก่งมากทุกคน!';
 
+    const juniorFine = resolveBuiltInFineConfig(
+      'go_school_junior',
+      state.permissions['go_school_junior']
+    );
+    const seniorFine = resolveBuiltInFineConfig(
+      'go_school_senior',
+      state.permissions['go_school_senior']
+    );
+    const juniorEnd =
+      state.permissions['go_school_junior']?.customEndTime ||
+      BUILTIN_DEFAULT_TIME_WINDOWS.go_school_junior.endTime;
+    const seniorEnd =
+      state.permissions['go_school_senior']?.customEndTime ||
+      BUILTIN_DEFAULT_TIME_WINDOWS.go_school_senior.endTime;
+
+    const formatSchoolRule = (fine: ReturnType<typeof resolveBuiltInFineConfig>) => {
+      if (!fine.enabled || fine.penaltyType === 'none') return 'ไม่ปรับสาย';
+      if (fine.penaltyType === 'free_day') {
+        return `เริ่มหักวันฟรีเดย์ตั้งแต่ ${fine.startTime} น. (ไม่หักเงิน)`;
+      }
+      return `เริ่มปรับตั้งแต่ ${fine.startTime} น. (${fine.perMinute} บ./นาที เพดาน ${fine.cap || 'ไม่จำกัด'} บ.)`;
+    };
+
     if (includesAny(norm, ['ค่าปรับ', 'ค้าง', 'ใครสาย', 'ปรับ'])) {
       return {
-        answer: `กติกาไปโรงเรียนสาย: ปรับนาทีละ 5 บาท โดยเด็กเล็ก (ไม่เกิน ${state.settings.schoolJuniorCutoff} น.) เพดานไม่เกิน 20 บาท และเด็กโต/พี่ใหญ่ (ไม่เกิน ${state.settings.schoolSeniorCutoff} น.) เพดานไม่เกิน 50 บาทจ้า ·${fineOverview}`,
+        answer: `กติกาไปโรงเรียนสาย: เด็กเล็ก ${formatSchoolRule(juniorFine)} และเด็กโต/พี่ใหญ่ ${formatSchoolRule(seniorFine)} จ้า ·${fineOverview}`,
         sourceLabel: 'กติกาและยอดค่าปรับ',
       };
     }
 
     return {
-      answer: `ตารางเช้าวันไปโรงเรียน: กินข้าวเช้า 06:30–06:40 น. · เด็กเล็กไปโรงเรียน 06:45–07:01 น. (ตัดสายหลัง ${state.settings.schoolJuniorCutoff} น. เพดาน 20 บ.) · เด็กโตไปโรงเรียน 07:10–07:21 น. (ตัดสายหลัง ${state.settings.schoolSeniorCutoff} น. เพดาน 50 บ.) · กลับบ้านเก็บมือถือไม่เกิน 15:00–18:30 น. จ้า`,
+      answer: `ตารางเช้าวันไปโรงเรียน: กินข้าวเช้า 06:30–06:40 น. · เด็กเล็กไปโรงเรียน 06:45–${juniorEnd} น. (${formatSchoolRule(juniorFine)}) · เด็กโตไปโรงเรียน 07:10–${seniorEnd} น. (${formatSchoolRule(seniorFine)}) · กลับบ้านเก็บมือถือไม่เกิน 15:00–18:30 น. จ้า`,
       sourceLabel: 'ตารางไปโรงเรียน',
     };
   }

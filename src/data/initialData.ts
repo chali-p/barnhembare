@@ -281,8 +281,8 @@ export const ACTION_CATALOG: Record<BuiltInActionId, ActionDefinition> = {
     label: '🏫 เด็กโตไปโรงเรียน',
     shortLabel: 'เด็กโตไปโรงเรียน',
     emoji: '🏫',
-    description: 'ไม่เกิน 07:10–07:21 น. · ไปสายปรับนาทีละ 5 บ. (เด็กโตเพดาน 50 บ.)',
-    timeWindowLabel: '07:10–07:21 น.',
+    description: 'ตรงเวลา 07:10–07:20 น. · เริ่มปรับเงิน 07:21 น. นาทีละ 5 บ. (เด็กโตเพดาน 50 บ.)',
+    timeWindowLabel: '07:10–07:25 น.',
     category: 'routine',
   },
   return_home: {
@@ -438,7 +438,7 @@ export const INITIAL_FAQ_ITEMS: FaqItem[] = [
     id: 'faq-2',
     question: 'ไปโรงเรียนสายปรับกี่บาท?',
     answer:
-      'ไปโรงเรียนสายปรับนาทีละ 5 บาทจ้า เด็กเล็กไม่เกิน 06:45 น. (ปรับสูงสุดไม่เกิน 20 บ.) ส่วนเด็กโตไม่เกิน 07:10 น. (ปรับสูงสุดไม่เกิน 50 บ.)',
+      'ไปโรงเรียนสายปรับนาทีละ 5 บาทจ้า เด็กเล็กไม่เกิน 06:45 น. (เริ่มปรับ 06:46 น. เพดาน 20 บ.) ส่วนเด็กโตไม่เกิน 07:20 น. (เริ่มปรับ 07:21 น. เพดาน 50 บ.)',
     keywords: ['ไปสาย', 'ค่าปรับ', 'โรงเรียน'],
     isPopular: true,
   },
@@ -509,7 +509,7 @@ export function createInitialAppState(): AppStateData {
       autoHolidayHasCaretaker: true,
       customHolidays: [],
       schoolJuniorCutoff: '06:45',
-      schoolSeniorCutoff: '07:10',
+      schoolSeniorCutoff: '07:20',
       mockTime: {
         enabled: false,
         dateString: '',

@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Check, PlusCircle, X } from 'lucide-react';
 import { isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
+  ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   Caregiver,
   CustomAction,
   CustomActionScheduleType,
@@ -10,6 +12,9 @@ import {
   PhoneStatus,
   TeamId,
 } from '../types/routine';
+import { getCustomActionDefaultScheduleDays } from '../utils/scheduleEngine';
+import { ActionDaySelector } from './ActionDaySelector';
+import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
 interface AddCustomActionModalProps {
@@ -47,9 +52,15 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
   const [label, setLabel] = useState('');
   const [description, setDescription] = useState('');
   const [scheduleType, setScheduleType] = useState<CustomActionScheduleType>('always');
+  const [scheduleDays, setScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(undefined);
   const [startTime, setStartTime] = useState('17:00');
   const [endTime, setEndTime] = useState('18:30');
   const [phoneEffect, setPhoneEffect] = useState<'none' | PhoneStatus>('none');
+  const [fineEnabled, setFineEnabled] = useState(false);
+  const [penaltyType, setPenaltyType] = useState<ActionPenaltyType>('none');
+  const [fineStartTime, setFineStartTime] = useState('18:20');
+  const [finePerMinute, setFinePerMinute] = useState(5);
+  const [fineCap, setFineCap] = useState(0);
 
   // Permission fields
   const [permMode, setPermMode] = useState<'team' | 'individual'>('team');
@@ -66,9 +77,15 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
       setLabel('');
       setDescription('');
       setScheduleType('always');
+      setScheduleDays(undefined);
       setStartTime('17:00');
       setEndTime('18:30');
       setPhoneEffect('none');
+      setFineEnabled(false);
+      setPenaltyType('none');
+      setFineStartTime('18:20');
+      setFinePerMinute(5);
+      setFineCap(0);
       setPermMode('team');
       setAllowedTeams(['elder', 'senior', 'junior']);
       setAllowedMemberIds(members.map((m) => m.id));
@@ -119,9 +136,15 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
         emoji,
         description: description.trim() || 'เช็คอินทำกิจวัตรตามที่พี่เลี้ยงกำหนด',
         scheduleType,
+        scheduleDays,
         startTime,
         endTime,
         phoneEffect,
+        fineEnabled: penaltyType !== 'none',
+        penaltyType,
+        fineStartTime: penaltyType !== 'none' ? fineStartTime : undefined,
+        finePerMinute: penaltyType === 'money' ? finePerMinute : undefined,
+        fineCap: penaltyType === 'money' ? fineCap : undefined,
       },
       {
         mode: permMode,
@@ -301,6 +324,31 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
                     </div>
                   </div>
                 )}
+
+                <ActionDaySelector
+                  value={scheduleDays}
+                  defaultDays={getCustomActionDefaultScheduleDays(scheduleType)}
+                  defaultHint="ตามช่วงเวลาที่เลือก"
+                  onChange={setScheduleDays}
+                />
+
+                <ActionFineSelector
+                  enabled={fineEnabled}
+                  penaltyType={penaltyType}
+                  fineStartTime={fineStartTime}
+                  perMinute={finePerMinute}
+                  cap={fineCap}
+                  buttonStartTime={startTime}
+                  buttonEndTime={endTime}
+                  isAlwaysAvailable={scheduleType === 'always'}
+                  onChange={(next) => {
+                    setFineEnabled(next.enabled);
+                    setPenaltyType(next.penaltyType);
+                    setFineStartTime(next.fineStartTime);
+                    setFinePerMinute(next.perMinute);
+                    setFineCap(next.cap);
+                  }}
+                />
 
                 <div>
                   <label

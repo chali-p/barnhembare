@@ -43,15 +43,41 @@ export type CustomActionScheduleType =
   | 'school_weekdays'
   | 'weekends_holidays';
 
+export type ActionScheduleDayKey =
+  | 'mon'
+  | 'tue'
+  | 'wed'
+  | 'thu'
+  | 'fri'
+  | 'sat'
+  | 'sun'
+  | 'holiday';
+
+export type ActionPenaltyType = 'none' | 'money' | 'free_day';
+
+export interface ActionFineConfig {
+  enabled: boolean;
+  penaltyType: ActionPenaltyType; // 'none' = no penalty, 'money' = fine per minute, 'free_day' = deduct Saturday Free Day (no money fine)
+  startTime: string; // "HH:MM" — starts penalty AT this exact minute (e.g. "07:21")
+  perMinute: number; // Baht per minute (default 5)
+  cap: number; // Max Baht per check-in (0 = unlimited)
+}
+
 export interface CustomAction {
   id: string;
   label: string;
   emoji: string;
   description: string;
   scheduleType: CustomActionScheduleType;
+  scheduleDays?: ActionScheduleDayKey[]; // Optional explicit day filter (Mon..Sun + Public Holiday)
   startTime: string; // "HH:MM"
   endTime: string; // "HH:MM"
   phoneEffect: 'none' | PhoneStatus;
+  fineEnabled?: boolean;
+  penaltyType?: ActionPenaltyType;
+  fineStartTime?: string; // "HH:MM"
+  finePerMinute?: number;
+  fineCap?: number; // 0 = unlimited
 }
 
 export interface Member {
@@ -106,6 +132,7 @@ export interface CheckInLog {
   timestamp: string; // ISO string
   lateMinutes: number;
   fineAmount: number;
+  penaltyType?: ActionPenaltyType;
   finePaid?: boolean;
   verifiedByAdmin?: boolean;
   verificationMethod?: 'no_pin' | 'pin' | 'camera';
@@ -126,6 +153,12 @@ export interface ActionPermission {
   customStartTime?: string; // Optional admin-edited start time ("HH:MM")
   customEndTime?: string; // Optional admin-edited end time ("HH:MM")
   customTimeWindowLabel?: string; // Optional admin-edited displayed time text
+  customScheduleDays?: ActionScheduleDayKey[]; // Optional explicit day filter (Mon..Sun + Public Holiday)
+  customFineEnabled?: boolean; // Separate late-penalty toggle per command
+  customPenaltyType?: ActionPenaltyType; // 'none' | 'money' | 'free_day'
+  customFineStartTime?: string; // "HH:MM" — starts fining/penalizing AT this time (separate from button close time)
+  customFinePerMinute?: number; // Baht per late minute (1..500)
+  customFineCap?: number; // Max Baht per check-in (0 = unlimited)
 }
 
 export interface MockTimeConfig {
@@ -405,9 +438,13 @@ export interface ActionDefinition {
   emoji: string;
   description: string;
   timeWindowLabel: string;
+  scheduleDaysLabel?: string;
   category: 'routine' | 'phone' | 'special';
   requiresUniformChecked?: boolean;
   caretakerAssistsJunior?: boolean; // For Sunday morning wake-up
   isAlwaysAvailable?: boolean;
   isCustom?: boolean;
+  fineConfig?: ActionFineConfig;
+  resolvedStartTime?: string;
+  resolvedEndTime?: string;
 }

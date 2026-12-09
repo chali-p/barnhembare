@@ -1303,6 +1303,7 @@ export function applyParsedActionButtonsBatch(
         emoji: row.hasCustomEmoji ? row.emoji : prev?.emoji ?? row.emoji,
         description: row.hasCustomDescription ? row.description : prev?.description ?? row.description,
         scheduleType: row.hasCustomSchedule ? row.scheduleType : prev?.scheduleType ?? row.scheduleType,
+        scheduleDays: prev?.scheduleDays,
         startTime: row.hasCustomStart ? row.startTime : prev?.startTime ?? row.startTime,
         endTime: row.hasCustomEnd ? row.endTime : prev?.endTime ?? row.endTime,
         phoneEffect: row.hasCustomPhoneEffect ? row.phoneEffect : prev?.phoneEffect ?? row.phoneEffect,

@@ -4,6 +4,7 @@ import { isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
   ActionDefinition,
   ActionPermission,
+  BuiltInActionId,
   CameraFrameStyle,
   CheckInLog,
   Member,
@@ -11,10 +12,11 @@ import {
   VerificationMode,
 } from '../types/routine';
 import {
-  calculateSchoolLateFee,
+  calculateActionLateFee,
   EffectiveClock,
   hasDoneActionToday,
   isMemberAllowedForAction,
+  resolveBuiltInFineConfig,
 } from '../utils/scheduleEngine';
 import { CameraCheckInView } from './CameraCheckInView';
 import { MemberAvatar } from './MemberAvatar';
@@ -146,16 +148,19 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
     isMemberAllowedForAction(m, action.id, permissions, isSaturdayFreeDay)
   );
 
-  const activeCutoff =
-    action.id === 'go_school_junior'
-      ? schoolJuniorCutoff
-      : action.id === 'go_school_senior'
-      ? schoolSeniorCutoff
-      : null;
+  const activeFineConfig = action.isCustom
+    ? action.fineConfig
+    : resolveBuiltInFineConfig(action.id as BuiltInActionId, permissions[action.id]);
 
   const lateInfo =
-    selectedMember && activeCutoff
-      ? calculateSchoolLateFee(clock, selectedMember, activeCutoff)
+    selectedMember && activeFineConfig?.enabled
+      ? calculateActionLateFee(
+          clock,
+          selectedMember,
+          activeFineConfig,
+          action.resolvedStartTime,
+          action.resolvedEndTime
+        )
       : null;
 
   const handleSelectMember = (kid: Member, preferredMethod: 'pin' | 'camera') => {
@@ -284,6 +289,23 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                   </span>
                 </div>
               )}
+              {activeFineConfig?.enabled &&
+                (activeFineConfig.penaltyType === 'free_day' ? (
+                  <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2 text-xs text-[#9F1239] font-medium">
+                    <span className="font-display font-bold">บทลงโทษสาย (หักวันฟรีเดย์): </span>
+                    กดก่อน {activeFineConfig.startTime} น. ปกติ · กดตั้งแต่{' '}
+                    {activeFineConfig.startTime} น. เป็นต้นไป หักวันฟรีเดย์วันเสาร์ (ไม่หักเงิน)
+                    {action.resolvedEndTime ? ` · ปุ่มปิด ${action.resolvedEndTime} น.` : ''}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] px-3.5 py-2 text-xs text-[#92400E] font-medium">
+                    <span className="font-display font-bold">เวลาปรับเงินสาย: </span>
+                    กดก่อน {activeFineConfig.startTime} น. ไม่มีค่าปรับ · เริ่มปรับตั้งแต่{' '}
+                    {activeFineConfig.startTime} น. นาทีละ {activeFineConfig.perMinute} บ.
+                    {activeFineConfig.cap > 0 ? ` (เพดานไม่เกิน ${activeFineConfig.cap} บ.)` : ''}
+                    {action.resolvedEndTime ? ` · ปุ่มปิด ${action.resolvedEndTime} น.` : ''}
+                  </div>
+                ))}
 
               {eligibleMembers.length === 0 ? (
                 <div className="text-center py-10 text-[#7C4D33]">
@@ -452,19 +474,31 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                       {TEAM_META[selectedMember.team].name} · เวลาบันทึก {clock.timeString} น.
                     </p>
 
-                    {lateInfo && activeCutoff && (
+                    {lateInfo && activeFineConfig?.enabled && (
                       <div className="mt-3 pt-3 border-t border-[#FDE68A] text-sm w-full">
                         {lateInfo.lateMinutes === 0 ? (
                           <p className="font-semibold text-[#15803D]">
-                            มาตรงเวลา (ไม่เกิน {activeCutoff} น.) ไม่มีค่าปรับ
+                            {lateInfo.penaltyType === 'free_day'
+                              ? `มาตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่ถูกหักวันฟรีเดย์`
+                              : `มาตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่มีค่าปรับ`}
+                          </p>
+                        ) : lateInfo.penaltyType === 'free_day' ? (
+                          <p className="font-semibold text-[#BE123C]">
+                            สาย {lateInfo.lateMinutes} นาที · หักวันฟรีเดย์วันเสาร์อัตโนมัติ
+                            (ไม่หักเงิน 0 บ.)
+                            <span className="block text-xs font-normal text-[#7C4D33] mt-0.5">
+                              (เริ่มหักตั้งแต่ {activeFineConfig.startTime} น. เป็นต้นไป ·
+                              ไม่เสียค่าปรับเป็นเงิน)
+                            </span>
                           </p>
                         ) : (
                           <p className="font-semibold text-[#BE123C]">
-                            สาย {lateInfo.lateMinutes} นาที · ค่าปรับอัตโนมัติ {lateInfo.fineAmount}{' '}
-                            บาท
+                            สาย {lateInfo.lateMinutes} นาที · ค่าปรับอัตโนมัติ{' '}
+                            {lateInfo.fineAmount} บาท
                             <span className="block text-xs font-normal text-[#7C4D33] mt-0.5">
-                              (นาทีละ 5 บ. เพดาน{TEAM_META[selectedMember.team].name}{' '}
-                              {lateInfo.cap} บ.)
+                              (เริ่มปรับตั้งแต่ {activeFineConfig.startTime} น. · นาทีละ{' '}
+                              {lateInfo.perMinute} บ.
+                              {lateInfo.cap > 0 ? ` · เพดานสูงสุด ${lateInfo.cap} บ.` : ''})
                             </span>
                           </p>
                         )}

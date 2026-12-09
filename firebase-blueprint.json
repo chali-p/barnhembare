@@ -249,6 +249,11 @@
         "fineAmount": {
           "type": "number"
         },
+        "penaltyType": {
+          "type": "string",
+          "enum": ["none", "money", "free_day"],
+          "maxLength": 16
+        },
         "finePaid": {
           "type": "boolean"
         },
@@ -587,6 +592,28 @@
           "type": "string",
           "maxLength": 80
         },
+        "customScheduleDays": {
+          "type": "array"
+        },
+        "customFineEnabled": {
+          "type": "boolean"
+        },
+        "customPenaltyType": {
+          "type": "string",
+          "enum": ["none", "money", "free_day"],
+          "maxLength": 16
+        },
+        "customFineStartTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "customFinePerMinute": {
+          "type": "number"
+        },
+        "customFineCap": {
+          "type": "number"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -628,6 +655,9 @@
           "enum": ["always", "everyday", "school_weekdays", "weekends_holidays"],
           "maxLength": 24
         },
+        "scheduleDays": {
+          "type": "array"
+        },
         "startTime": {
           "type": "string",
           "pattern": "^[0-2][0-9]:[0-5][0-9]$",
@@ -642,6 +672,25 @@
           "type": "string",
           "enum": ["none", "stored", "with_kid", "charging_deposit"],
           "maxLength": 24
+        },
+        "fineEnabled": {
+          "type": "boolean"
+        },
+        "penaltyType": {
+          "type": "string",
+          "enum": ["none", "money", "free_day"],
+          "maxLength": 16
+        },
+        "fineStartTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "finePerMinute": {
+          "type": "number"
+        },
+        "fineCap": {
+          "type": "number"
         },
         "updatedAt": {
           "type": "string",

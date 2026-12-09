@@ -1,5 +1,6 @@
 import { createInitialAppState, createDefaultPermissions, INITIAL_MEMBERS } from '../data/initialData';
-import { AppStateData } from '../types/routine';
+import { ActionPermission, AppStateData, CustomAction } from '../types/routine';
+import { sanitizeActionScheduleDays } from '../utils/scheduleEngine';
 
 const STORAGE_KEY = 'baan_nong_mee_routine_state_v1';
 
@@ -29,10 +30,19 @@ class LocalStorageRoutineRepository implements RoutineRepository {
       const defaultPermissions = createDefaultPermissions();
 
       // Merge built-in defaults with any saved permissions (including custom actions)
-      const mergedPermissions = {
+      const rawPermissions: Record<string, ActionPermission> = {
         ...defaultPermissions,
         ...(parsed.permissions ?? {}),
       };
+      const mergedPermissions: Record<string, ActionPermission> = {};
+      Object.entries(rawPermissions).forEach(([id, perm]) => {
+        if (!perm || typeof perm !== 'object') return;
+        const cleanDays = sanitizeActionScheduleDays(perm.customScheduleDays);
+        mergedPermissions[id] = {
+          ...perm,
+          customScheduleDays: cleanDays,
+        };
+      });
 
       const isLegacyPreAuto = parsed.settings && !('customHolidays' in parsed.settings);
 
@@ -173,7 +183,12 @@ class LocalStorageRoutineRepository implements RoutineRepository {
         members: hydratedMembers,
         logs: Array.isArray(parsed.logs) ? parsed.logs : [],
         permissions: mergedPermissions,
-        customActions: Array.isArray(parsed.customActions) ? parsed.customActions : [],
+        customActions: Array.isArray(parsed.customActions)
+          ? (parsed.customActions as CustomAction[]).map((ca) => ({
+              ...ca,
+              scheduleDays: sanitizeActionScheduleDays(ca.scheduleDays),
+            }))
+          : [],
         birthdayCakes:
           parsed.birthdayCakes && typeof parsed.birthdayCakes === 'object'
             ? parsed.birthdayCakes
