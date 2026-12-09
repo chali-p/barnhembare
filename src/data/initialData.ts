@@ -526,6 +526,7 @@ export function createInitialAppState(): AppStateData {
       lineCustomTargetId: '',
       caregiverWeekendSchoolDay: false,
       caregiverRequirePin: true,
+      caregiverRequireCamera: false,
       caregiverLineNotifyEnabled: true,
       caregiverEarlyUnlockDateKey: '',
       caregiverEarlyUnlockIds: [],

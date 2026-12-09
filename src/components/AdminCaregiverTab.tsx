@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Briefcase,
   CalendarDays,
+  Camera,
   Car,
   Check,
   Clock,
@@ -15,7 +16,6 @@ import {
   MessageSquareShare,
   Moon,
   RefreshCw,
-  School,
   Send,
   Trash2,
   Unlock,
@@ -1004,15 +1004,15 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
         </h2>
 
         <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3">
-          {/* Toggle 1: Weekend School Day */}
+          {/* Toggle 1: Require Camera Check-In & Check-Out */}
           <div className="rounded-2xl bg-[#FFFBEB]/70 border border-[#FDE68A] p-4 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="font-display font-bold text-xs @tablet:text-sm text-[#4A2511] flex items-center gap-1.5">
-                <School className="w-4 h-4 text-[#B45309] shrink-0" />
-                <span>มีเด็กไป รร. เสาร์–อาทิตย์</span>
+                <Camera className="w-4 h-4 text-[#B45309] shrink-0" />
+                <span>บังคับเช็คอินด้วยกล้อง</span>
               </div>
               <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-relaxed">
-                ย้ายกะ B → กะ A ในวันเสาร์–อาทิตย์อัตโนมัติ
+                เปิด = บังคับถ่ายรูปกล้องตอนเข้า–ออกงานเท่านั้น · ปิด = เลือกกดเข้า–ออกงานปกติหรือกล้องได้
               </p>
             </div>
             <button
@@ -1020,16 +1020,16 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
               onClick={() =>
                 onUpdateSettings((prev) => ({
                   ...prev,
-                  caregiverWeekendSchoolDay: !prev.caregiverWeekendSchoolDay,
+                  caregiverRequireCamera: !prev.caregiverRequireCamera,
                 }))
               }
               className={`min-h-[38px] px-3 rounded-xl font-display font-bold text-xs cursor-pointer transition-colors shrink-0 ${
-                settings.caregiverWeekendSchoolDay
+                settings.caregiverRequireCamera
                   ? 'bg-[#D97706] text-white'
                   : 'bg-white border border-[#FCD34D] text-[#7C4D33]'
               }`}
             >
-              {settings.caregiverWeekendSchoolDay ? 'เปิดอยู่' : 'ปิดอยู่'}
+              {settings.caregiverRequireCamera ? 'ใช้กล้อง' : 'ไม่บังคับ'}
             </button>
           </div>
 
@@ -1176,7 +1176,7 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
                   ? getEffectiveDaySchedule(
                       row.dayOfWeek,
                       holidayWeekday,
-                      settings.caregiverWeekendSchoolDay
+                      false
                     )
                   : row;
                 const renderNames = (ids: string[]) =>

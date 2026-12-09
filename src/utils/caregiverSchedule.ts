@@ -413,7 +413,7 @@ export function evaluateCaregiverStatuses(
   const daySchedule = getEffectiveDaySchedule(
     clock.dayOfWeek,
     holidayWeekday,
-    settings.caregiverWeekendSchoolDay
+    false
   );
 
   const statuses: CaregiverLiveStatus[] = caregivers.map((caregiver) => {

@@ -404,6 +404,8 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
 
   if (!open) return null;
 
+  const requireCamera = Boolean(settings.caregiverRequireCamera);
+
   // Respect caregiverRequirePin setting (default true; Admin can toggle OFF for quick 1-tap clock-in!)
   const triggerClockIn = (
     caregiver: Caregiver,
@@ -413,6 +415,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     targetDateKey?: string
   ) => {
     const resolvedDateKey = targetDateKey || clock.dateKey;
+    const resolvedMode: 'pin' | 'camera' = requireCamera ? 'camera' : mode;
     const cgStatus = summary.statuses.find((s) => s.caregiver.id === caregiver.id);
     if (!cgStatus || !cgStatus.clockInWindowOpen || cgStatus.authorizedShift !== shiftCode) {
       return;
@@ -422,7 +425,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     setPinError('');
     const action: PendingAction = {
       type: 'clock_in',
-      mode,
+      mode: resolvedMode,
       caregiver,
       shiftCode,
       isSwapShift,
@@ -432,7 +435,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setSubView({ kind: 'pin_verify', action });
       return;
     }
-    if (mode === 'camera') {
+    if (resolvedMode === 'camera') {
       setSubView({ kind: 'camera_capture', action });
       return;
     }
@@ -486,15 +489,22 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     shiftCode: CaregiverShiftCode,
     mode: 'pin' | 'camera'
   ) => {
+    const resolvedMode: 'pin' | 'camera' = requireCamera ? 'camera' : mode;
     setLastCompletedBanner(null);
     setPinValue('');
     setPinError('');
-    const action: PendingAction = { type: 'clock_out', mode, caregiver, shiftCode, logId };
+    const action: PendingAction = {
+      type: 'clock_out',
+      mode: resolvedMode,
+      caregiver,
+      shiftCode,
+      logId,
+    };
     if (settings.caregiverRequirePin) {
       setSubView({ kind: 'pin_verify', action });
       return;
     }
-    if (mode === 'camera') {
+    if (resolvedMode === 'camera') {
       setSubView({ kind: 'camera_capture', action });
       return;
     }
@@ -734,6 +744,20 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     if (!cgStatus || !cgStatus.clockInWindowOpen || cgStatus.authorizedShift !== shiftCode) {
       return;
     }
+    if (requireCamera) {
+      setSubView({
+        kind: 'camera_capture',
+        action: {
+          type: 'clock_in',
+          mode: 'camera',
+          caregiver: cg,
+          shiftCode,
+          isSwapShift,
+          targetDateKey: clock.dateKey,
+        },
+      });
+      return;
+    }
     const syncRes = await onClockIn(cg, shiftCode, isSwapShift, {
       method: 'pin',
       targetDateKey: clock.dateKey,
@@ -753,6 +777,20 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   };
 
   const submitAuthenticatedClockOut = async (cg: Caregiver, logId: string) => {
+    const cgStatus = summary.statuses.find((s) => s.caregiver.id === cg.id);
+    if (requireCamera && cgStatus?.activeLog) {
+      setSubView({
+        kind: 'camera_capture',
+        action: {
+          type: 'clock_out',
+          mode: 'camera',
+          caregiver: cg,
+          shiftCode: cgStatus.activeLog.shiftCode,
+          logId,
+        },
+      });
+      return;
+    }
     const syncRes = await onClockOut(logId, { method: 'pin' });
     setLastSheetSyncResult(syncRes ?? null);
     setLastCompletedBanner(`${cg.nickname} บันทึกออกงานเรียบร้อยแล้ว`);
@@ -989,7 +1027,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                           {formatDurationThai(cgStatus.elapsedMs)}
                         </p>
                         {cgStatus.canClockOut ? (
-                          <div className="grid grid-cols-2 gap-2.5 pt-1">
+                          <div className={`grid ${requireCamera ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5 pt-1`}>
                             <button
                               type="button"
                               onClick={() =>
@@ -1009,21 +1047,23 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                               <Camera className="w-4 h-4 shrink-0" />
                               <span>ถ่ายรูปออกงาน</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const syncRes = await onClockOut(cgStatus.activeLog!.id, {
-                                  method: 'pin',
-                                });
-                                setLastSheetSyncResult(syncRes ?? null);
-                                setLastCompletedBanner(`${cg.nickname} บันทึกออกงานเรียบร้อยแล้ว`);
-                                setSubView({ kind: 'main' });
-                              }}
-                              className="min-h-[48px] px-3 py-2.5 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                            >
-                              <LogOut className="w-4 h-4 shrink-0" />
-                              <span>กดส่งออกงาน</span>
-                            </button>
+                            {!requireCamera && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const syncRes = await onClockOut(cgStatus.activeLog!.id, {
+                                    method: 'pin',
+                                  });
+                                  setLastSheetSyncResult(syncRes ?? null);
+                                  setLastCompletedBanner(`${cg.nickname} บันทึกออกงานเรียบร้อยแล้ว`);
+                                  setSubView({ kind: 'main' });
+                                }}
+                                className="min-h-[48px] px-3 py-2.5 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <LogOut className="w-4 h-4 shrink-0" />
+                                <span>กดส่งออกงาน</span>
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <p className="text-xs font-semibold text-[#B45309] bg-white rounded-xl px-3 py-2 border border-[#FDE68A] tabular-nums">
@@ -1110,7 +1150,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                 <span>ปลดล็อคเข้างานก่อนเวลาแล้ว (นับทำงานครบ 8 ชม.)</span>
                               </div>
                             )}
-                            <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
+                            <div className={`grid grid-cols-1 ${requireCamera ? '' : '@tablet:grid-cols-2'} gap-2.5`}>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1132,32 +1172,34 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                 <span>ถ่ายรูปเข้างาน</span>
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const syncRes = await onClockIn(cg, authorizedShift, isReplacement, {
-                                    method: 'pin',
-                                    targetDateKey: clock.dateKey,
-                                  });
-                                  setLastSheetSyncResult(syncRes ?? null);
-                                  const clockOutAtText = formatTimeFromMs(
-                                    computeCaregiverUnlockClockOutMs(
-                                      getEffectiveTimestampMs(clock),
-                                      clock.dateKey,
-                                      authorizedShift,
-                                      Boolean(cgStatus?.isEarlyUnlockedToday)
-                                    )
-                                  );
-                                  setLastCompletedBanner(
-                                    `${cg.nickname} เข้างาน${authorizedDef.label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
-                                  );
-                                  setSubView({ kind: 'main' });
-                                }}
-                                className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
-                              >
-                                <Send className="w-4 h-4 shrink-0" />
-                                <span>กดส่งเข้างานเลย</span>
-                              </button>
+                              {!requireCamera && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const syncRes = await onClockIn(cg, authorizedShift, isReplacement, {
+                                      method: 'pin',
+                                      targetDateKey: clock.dateKey,
+                                    });
+                                    setLastSheetSyncResult(syncRes ?? null);
+                                    const clockOutAtText = formatTimeFromMs(
+                                      computeCaregiverUnlockClockOutMs(
+                                        getEffectiveTimestampMs(clock),
+                                        clock.dateKey,
+                                        authorizedShift,
+                                        Boolean(cgStatus?.isEarlyUnlockedToday)
+                                      )
+                                    );
+                                    setLastCompletedBanner(
+                                      `${cg.nickname} เข้างาน${authorizedDef.label}สำเร็จ · เวลาออกงานครบ ${CAREGIVER_SHIFT_DURATION_HOURS} ชม.: ${clockOutAtText} น.`
+                                    );
+                                    setSubView({ kind: 'main' });
+                                  }}
+                                  className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                                >
+                                  <Send className="w-4 h-4 shrink-0" />
+                                  <span>กดส่งเข้างานเลย</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -1734,15 +1776,17 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                               </div>
 
                               {st.canClockOut ? (
-                                <div className="grid grid-cols-2 gap-2.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => void submitAuthenticatedClockOut(cg, st.activeLog!.id)}
-                                    className="min-h-[50px] px-4 py-2.5 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-sm @tablet:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                                  >
-                                    <LogOut className="w-4 h-4 shrink-0" />
-                                    <span>ออกงานเลย</span>
-                                  </button>
+                                <div className={`grid ${requireCamera ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5`}>
+                                  {!requireCamera && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void submitAuthenticatedClockOut(cg, st.activeLog!.id)}
+                                      className="min-h-[50px] px-4 py-2.5 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-sm @tablet:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                                    >
+                                      <LogOut className="w-4 h-4 shrink-0" />
+                                      <span>ออกงานเลย</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2011,17 +2055,19 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                       <span>ปลดล็อคเข้างานก่อนเวลาแล้ว (นับทำงานครบ 8 ชม.)</span>
                                     </div>
                                   )}
-                                  <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void submitAuthenticatedClockIn(cg, authorizedShift, isReplacement)
-                                      }
-                                      className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm @tablet:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                                    >
-                                      <LogIn className="w-4 h-4 shrink-0" />
-                                      <span>เข้างานเลย</span>
-                                    </button>
+                                  <div className={`grid grid-cols-1 ${requireCamera ? '' : '@tablet:grid-cols-2'} gap-2.5`}>
+                                    {!requireCamera && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void submitAuthenticatedClockIn(cg, authorizedShift, isReplacement)
+                                        }
+                                        className="min-h-[52px] px-4 py-3 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-sm @tablet:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                                      >
+                                        <LogIn className="w-4 h-4 shrink-0" />
+                                        <span>เข้างานเลย</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -2364,22 +2410,24 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
 
                             {/* Clock-Out buttons ONLY appear once 8 hours + scheduled end have elapsed */}
                             {st.canClockOut ? (
-                              <div className="grid grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    triggerClockOut(
-                                      cg,
-                                      st.activeLog!.id,
-                                      st.activeLog!.shiftCode,
-                                      'pin'
-                                    )
-                                  }
-                                  className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
-                                >
-                                  <LogOut className="w-4 h-4 shrink-0" />
-                                  <span>กดออกงาน</span>
-                                </button>
+                              <div className={`grid ${requireCamera ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                                {!requireCamera && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      triggerClockOut(
+                                        cg,
+                                        st.activeLog!.id,
+                                        st.activeLog!.shiftCode,
+                                        'pin'
+                                      )
+                                    }
+                                    className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#059669] hover:bg-[#047857] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
+                                  >
+                                    <LogOut className="w-4 h-4 shrink-0" />
+                                    <span>กดออกงาน</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2623,23 +2671,25 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                                   <span>ปลดล็อคเข้างานก่อนเวลาแล้ว (นับทำงานครบ 8 ชม.)</span>
                                 </div>
                               )}
-                              <div className="grid grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    triggerClockIn(
-                                      cg,
-                                      authorizedShift,
-                                      isReplacement,
-                                      'pin',
-                                      clock.dateKey
-                                    )
-                                  }
-                                  className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
-                                >
-                                  <LogIn className="w-4 h-4 shrink-0" />
-                                  <span>เข้างาน (PIN)</span>
-                                </button>
+                              <div className={`grid ${requireCamera ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                                {!requireCamera && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      triggerClockIn(
+                                        cg,
+                                        authorizedShift,
+                                        isReplacement,
+                                        'pin',
+                                        clock.dateKey
+                                      )
+                                    }
+                                    className="min-h-[46px] px-3 py-2 rounded-2xl bg-[#D97706] hover:bg-[#B45309] text-white font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98]"
+                                  >
+                                    <LogIn className="w-4 h-4 shrink-0" />
+                                    <span>เข้างาน (PIN)</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2782,7 +2832,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                             ? getEffectiveDaySchedule(
                                 row.dayOfWeek,
                                 holidayWeekday,
-                                settings.caregiverWeekendSchoolDay
+                                false
                               )
                             : row;
                           const renderNames = (ids: string[]) =>

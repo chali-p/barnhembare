@@ -167,6 +167,7 @@ export interface AppSettings {
   lineCustomTargetId: string; // Optional LINE Group/User ID override (non-secret routing ID)
   caregiverWeekendSchoolDay: boolean; // ถ้ามีเด็กไปโรงเรียนวันเสาร์-อาทิตย์ ย้ายกะ B -> กะ A
   caregiverRequirePin: boolean; // บังคับใส่ PIN 4 หลักก่อนกดเข้างานพี่เลี้ยง (ค่าเริ่มต้น true)
+  caregiverRequireCamera?: boolean; // บังคับเช็คอิน-เช็คเอาท์ด้วยกล้องเท่านั้น (ค่าเริ่มต้น false)
   caregiverLineNotifyEnabled: boolean; // ส่งแจ้งเตือน/ภาพถ่ายเข้า-ออกงานพี่เลี้ยงเข้า LINE OA
   caregiverEarlyUnlockDateKey?: string; // YYYY-MM-DD ที่ผู้จัดการ/ผู้สร้างปลดล็อคให้เข้างานก่อนเวลาได้
   caregiverEarlyUnlockIds?: string[]; // รายชื่อ ID พี่เลี้ยงที่ได้รับสิทธิ์เข้างานก่อนเวลาของวันนั้น

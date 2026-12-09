@@ -119,8 +119,9 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
     ].includes(settings.festivalThemeOverride)
       ? settings.festivalThemeOverride
       : 'auto',
-    caregiverWeekendSchoolDay: Boolean(settings.caregiverWeekendSchoolDay),
+    caregiverWeekendSchoolDay: false,
     caregiverRequirePin: Boolean(settings.caregiverRequirePin),
+    caregiverRequireCamera: Boolean(settings.caregiverRequireCamera),
     caregiverEarlyUnlockDateKey: clip(settings.caregiverEarlyUnlockDateKey, 10),
     caregiverEarlyUnlockIds: Array.isArray(settings.caregiverEarlyUnlockIds)
       ? settings.caregiverEarlyUnlockIds.slice(0, 20).map((id) => sanitizeId(String(id), 64))
@@ -1112,10 +1113,13 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
           patch.festivalThemeOverride = d.festivalThemeOverride as FestivalThemeOverride;
         }
         if (typeof d.caregiverWeekendSchoolDay === 'boolean') {
-          patch.caregiverWeekendSchoolDay = d.caregiverWeekendSchoolDay;
+          patch.caregiverWeekendSchoolDay = false;
         }
         if (typeof d.caregiverRequirePin === 'boolean') {
           patch.caregiverRequirePin = d.caregiverRequirePin;
+        }
+        if (typeof d.caregiverRequireCamera === 'boolean') {
+          patch.caregiverRequireCamera = d.caregiverRequireCamera;
         }
         if (typeof d.caregiverEarlyUnlockDateKey === 'string') {
           patch.caregiverEarlyUnlockDateKey = d.caregiverEarlyUnlockDateKey;

@@ -701,6 +701,7 @@ export default function App() {
         prev.settings.festivalThemeOverride === nextSettings.festivalThemeOverride &&
         prev.settings.caregiverWeekendSchoolDay === nextSettings.caregiverWeekendSchoolDay &&
         prev.settings.caregiverRequirePin === nextSettings.caregiverRequirePin &&
+        Boolean(prev.settings.caregiverRequireCamera) === Boolean(nextSettings.caregiverRequireCamera) &&
         prev.settings.caregiverEarlyUnlockDateKey === nextSettings.caregiverEarlyUnlockDateKey &&
         prev.settings.caregiverEarlyUnlockIds === nextSettings.caregiverEarlyUnlockIds &&
         prev.settings.caregiverBlockedLeaveDates === nextSettings.caregiverBlockedLeaveDates &&
@@ -2984,6 +2985,7 @@ export default function App() {
             <KidExtrasModal
               members={state.members}
               caregivers={state.caregivers}
+              logs={state.logs}
               records={state.kidExtraRecords}
               settings={state.settings}
               clock={clock}

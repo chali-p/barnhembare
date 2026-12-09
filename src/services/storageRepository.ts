@@ -74,14 +74,15 @@ class LocalStorageRoutineRepository implements RoutineRepository {
           typeof parsed.settings?.lineCustomTargetId === 'string'
             ? parsed.settings.lineCustomTargetId
             : '',
-        caregiverWeekendSchoolDay:
-          typeof parsed.settings?.caregiverWeekendSchoolDay === 'boolean'
-            ? parsed.settings.caregiverWeekendSchoolDay
-            : false,
+        caregiverWeekendSchoolDay: false,
         caregiverRequirePin:
           typeof parsed.settings?.caregiverRequirePin === 'boolean'
             ? parsed.settings.caregiverRequirePin
             : true,
+        caregiverRequireCamera:
+          typeof parsed.settings?.caregiverRequireCamera === 'boolean'
+            ? parsed.settings.caregiverRequireCamera
+            : false,
         caregiverLineNotifyEnabled:
           typeof parsed.settings?.caregiverLineNotifyEnabled === 'boolean'
             ? parsed.settings.caregiverLineNotifyEnabled

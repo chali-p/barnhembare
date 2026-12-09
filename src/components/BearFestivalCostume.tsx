@@ -12,31 +12,32 @@ interface BearCostumeLayerProps {
 export const BearNeckCostume: React.FC<BearCostumeLayerProps> = ({ festival }) => {
   switch (festival) {
     case 'christmas':
-      // Cozy red & white striped winter scarf with jingle bell
+      // Cozy crimson scarf with subtle weave marks & twin fringed tails on the right (matching soft flat bear style)
       return (
         <g className="pointer-events-none">
+          {/* Twin fringed scarf tails hanging neatly on the right side */}
           <path
-            d="M78 119 Q110 133 142 119 Q145 128 139 134 Q110 144 81 134 Q75 128 78 119 Z"
-            fill="#E11D48"
-            stroke="#881337"
-            strokeWidth="2.2"
-            strokeLinejoin="round"
+            d="M126 125 L133 149 L145 147 L138 122 Z"
+            fill="#B8333B"
           />
-          {/* White cozy stripe accents */}
-          <path d="M92 125 L90 136" stroke="#FFFFFF" strokeWidth="3.5" strokeLinecap="round" />
-          <path d="M128 125 L130 136" stroke="#FFFFFF" strokeWidth="3.5" strokeLinecap="round" />
-          {/* Little scarf tail on left side (doesn't touch tummy heart) */}
           <path
-            d="M84 129 L75 148 Q81 152 87 148 L92 132 Z"
-            fill="#E11D48"
-            stroke="#881337"
-            strokeWidth="2"
-            strokeLinejoin="round"
+            d="M133 125 L139 148 L150 146 L144 123 Z"
+            fill="#C83E46"
           />
-          <path d="M77 144 L86 144" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" />
-          {/* Golden jingle bell */}
-          <circle cx="110" cy="133" r="6" fill="#FACC15" stroke="#A16207" strokeWidth="2" />
-          <circle cx="110" cy="134.5" r="1.4" fill="#A16207" />
+          {/* Tiny fringe notches at bottom of scarf tail */}
+          <line x1="136" y1="147" x2="136" y2="152" stroke="#E5C8BF" strokeWidth="1.4" strokeLinecap="round" />
+          <line x1="141" y1="147" x2="141" y2="152" stroke="#E5C8BF" strokeWidth="1.4" strokeLinecap="round" />
+          <line x1="146" y1="146" x2="146" y2="151" stroke="#E5C8BF" strokeWidth="1.4" strokeLinecap="round" />
+          {/* Main cozy scarf wrap across neck */}
+          <path
+            d="M73 117 Q110 129 147 117 Q150 126 144 132 Q110 140 76 132 Q70 126 73 117 Z"
+            fill="#C83E46"
+          />
+          {/* Subtle darker crimson weave stripes */}
+          <line x1="87" y1="121" x2="85" y2="132" stroke="#A32B33" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="101" y1="124" x2="100" y2="134" stroke="#A32B33" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="117" y1="124" x2="118" y2="134" stroke="#A32B33" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="132" y1="121" x2="134" y2="132" stroke="#A32B33" strokeWidth="2.4" strokeLinecap="round" />
         </g>
       );
 
@@ -310,24 +311,24 @@ export const BearNeckCostume: React.FC<BearCostumeLayerProps> = ({ festival }) =
 
     case 'normal':
     default:
-      // Classic signature pastel pink bowtie
+      // Soft flat pastel pink bowtie matching the warm cocoa bear tone
       return (
         <g className="pointer-events-none">
           <path
             d="M110 123 L94 115 Q91 123 94 131 Z"
-            fill="#F472B6"
-            stroke="#9D174D"
-            strokeWidth="2.2"
+            fill="#EC92A8"
+            stroke="#FFFFFF"
+            strokeWidth="1.6"
             strokeLinejoin="round"
           />
           <path
             d="M110 123 L126 115 Q129 123 126 131 Z"
-            fill="#F472B6"
-            stroke="#9D174D"
-            strokeWidth="2.2"
+            fill="#EC92A8"
+            stroke="#FFFFFF"
+            strokeWidth="1.6"
             strokeLinejoin="round"
           />
-          <circle cx="110" cy="123" r="5" fill="#F9A8D4" stroke="#9D174D" strokeWidth="2.2" />
+          <circle cx="110" cy="123" r="5" fill="#F5B6C6" stroke="#FFFFFF" strokeWidth="1.6" />
         </g>
       );
   }
@@ -341,35 +342,66 @@ export const BearNeckCostume: React.FC<BearCostumeLayerProps> = ({ festival }) =
 export const BearHeadAndPropsCostume: React.FC<BearCostumeLayerProps> = ({ festival }) => {
   switch (festival) {
     case 'christmas':
-      // Cute fluffy Santa Hat sitting between the ears + tiny snowflakes
+      // Soft flat Santa hat resting cleanly between the ears + red-and-white striped candy cane in right paw + delicate snowflakes
       return (
         <g className="pointer-events-none">
-          {/* Santa Hat Red Body */}
+          {/* Santa Hat Red Crown */}
           <path
-            d="M78 46 Q92 -6 124 8 Q138 14 146 28 Q130 22 124 38 L78 46 Z"
-            fill="#E11D48"
-            stroke="#881337"
-            strokeWidth="2.8"
-            strokeLinejoin="round"
+            d="M72 44 Q86 4 116 8 Q144 12 154 34 L145 43 L74 44 Z"
+            fill="#C83E46"
+          />
+          {/* Small folded hat tail on right */}
+          <path
+            d="M142 30 Q157 32 158 43 L144 43 Z"
+            fill="#B2323A"
           />
           {/* White Fluffy Pom-pom */}
-          <circle cx="145" cy="27" r="9" fill="#FFFFFF" stroke="#FDA4AF" strokeWidth="2" />
-          {/* White Fluffy Brim sitting across forehead */}
+          <circle cx="158" cy="36" r="8.5" fill="#FFFFFF" />
+          {/* White Fluffy Brim sitting neatly across forehead */}
           <rect
-            x="74"
-            y="36"
-            width="62"
+            x="70"
+            y="37"
+            width="80"
             height="14"
             rx="7"
-            transform="rotate(-8 105 43)"
             fill="#FFFFFF"
-            stroke="#FDA4AF"
-            strokeWidth="2.2"
           />
-          {/* Tiny floating snowflakes */}
-          <circle cx="34" cy="40" r="3" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="1.5" />
-          <circle cx="188" cy="64" r="2.6" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="1.5" />
-          <circle cx="32" cy="116" r="2.2" fill="#FFFFFF" stroke="#BAE6FD" strokeWidth="1.5" />
+
+          {/* Cute Red & White Candy Cane held in right paw */}
+          <g transform="translate(154, 114) rotate(12)">
+            <path
+              d="M14 40 L14 14 A8 8 0 0 0 -2 14"
+              fill="none"
+              stroke="#C83E46"
+              strokeWidth="7.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M14 40 L14 14 A8 8 0 0 0 -2 14"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="7.5"
+              strokeLinecap="butt"
+              strokeDasharray="4.5 5.5"
+              opacity="0.92"
+            />
+          </g>
+
+          {/* Delicate Soft Winter Snowflakes */}
+          <g stroke="#CBD5E1" strokeWidth="1.5" strokeLinecap="round" opacity="0.85">
+            {/* Left upper snowflake */}
+            <line x1="28" y1="42" x2="28" y2="54" />
+            <line x1="22.8" y1="45" x2="33.2" y2="51" />
+            <line x1="33.2" y1="45" x2="22.8" y2="51" />
+            {/* Left mid snowflake */}
+            <line x1="34" y1="88" x2="34" y2="98" />
+            <line x1="29.7" y1="90.5" x2="38.3" y2="95.5" />
+            <line x1="38.3" y1="90.5" x2="29.7" y2="95.5" />
+            {/* Right lower snowflake */}
+            <line x1="188" y1="168" x2="188" y2="178" />
+            <line x1="183.7" y1="170.5" x2="192.3" y2="175.5" />
+            <line x1="192.3" y1="170.5" x2="183.7" y2="175.5" />
+          </g>
         </g>
       );
 

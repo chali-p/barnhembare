@@ -92,6 +92,7 @@ service cloud.firestore {
           'festivalThemeOverride',
           'caregiverWeekendSchoolDay',
           'caregiverRequirePin',
+          'caregiverRequireCamera',
           'caregiverEarlyUnlockDateKey',
           'caregiverEarlyUnlockIds',
           'caregiverBlockedLeaveDates',
@@ -130,6 +131,7 @@ service cloud.firestore {
         ])
         && data.caregiverWeekendSchoolDay is bool
         && data.caregiverRequirePin is bool
+        && isOptionalBool(data, 'caregiverRequireCamera')
         && isOptionalString(data, 'caregiverEarlyUnlockDateKey', 10)
         && (!('caregiverEarlyUnlockIds' in data) || (data.caregiverEarlyUnlockIds is list && data.caregiverEarlyUnlockIds.size() <= 20 && (data.caregiverEarlyUnlockIds.size() == 0 || data.caregiverEarlyUnlockIds[0] is string)))
         && (!('caregiverBlockedLeaveDates' in data) || (data.caregiverBlockedLeaveDates is list && data.caregiverBlockedLeaveDates.size() <= 120 && (data.caregiverBlockedLeaveDates.size() == 0 || data.caregiverBlockedLeaveDates[0] is string)))
@@ -716,6 +718,7 @@ service cloud.firestore {
             'festivalThemeOverride',
             'caregiverWeekendSchoolDay',
             'caregiverRequirePin',
+            'caregiverRequireCamera',
             'caregiverEarlyUnlockDateKey',
             'caregiverEarlyUnlockIds',
             'googleSheetTitle',

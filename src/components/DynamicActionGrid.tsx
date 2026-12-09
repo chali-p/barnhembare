@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -12,8 +12,6 @@ import {
   Shirt,
   Sparkles,
   UserCheck,
-  Users,
-  X,
 } from 'lucide-react';
 import { TEAM_META } from '../data/initialData';
 import {
@@ -98,21 +96,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
   onOpenFestivalPicker,
 }) => {
   const palette = activeFestival.palette;
-  const [rosterFilter, setRosterFilter] = useState<string>('all');
   const penaltyMembers = members.filter((m) => m.noFreeDayPenalty);
-  const selectedMemberId = rosterFilter.startsWith('member:')
-    ? rosterFilter.slice('member:'.length)
-    : 'all';
-  const teamFilter: 'all' | TeamId | 'pending' =
-    rosterFilter === 'pending'
-      ? 'pending'
-      : rosterFilter.startsWith('team:')
-      ? (rosterFilter.slice('team:'.length) as TeamId)
-      : 'all';
-  const selectedMember = useMemo(
-    () => (selectedMemberId === 'all' ? null : members.find((m) => m.id === selectedMemberId) ?? null),
-    [members, selectedMemberId]
-  );
 
   const caregiverTodaySummary = useMemo(() => {
     const evalResult = evaluateCaregiverStatuses(
@@ -277,12 +261,12 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
         </div>
       </div>
 
-      {/* Combined Row: Caregiver Attendance Status (Left) + Single Compact Member/Filter Dropdown (Right) */}
-      <div className="flex flex-col @tablet:flex-row @tablet:items-center justify-between gap-2.5">
+      {/* Live Caregiver Attendance Status */}
+      <div className="flex flex-col">
         {/* Live Caregiver Duty / Leave / Day-Off Status */}
         <div
           aria-live="polite"
-          className="flex-1 min-w-0 rounded-2xl bg-[#E8F8F0] border border-[#A7F3D0] px-3.5 py-2.5 text-xs space-y-1"
+          className="w-full rounded-2xl bg-[#E8F8F0] border border-[#A7F3D0] px-3.5 py-2.5 text-xs space-y-1"
         >
           {caregiverTodaySummary.onDuty.length > 0 && (
             <div className="flex items-start gap-2.5 leading-snug">
@@ -361,65 +345,6 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               </div>
             )}
         </div>
-
-        {/* Single Combined Member & Team/Status Selector on the Right */}
-        {!schedule.isSaturdayFreeDay && schedule.activeActions.length > 0 && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div
-              className="relative flex items-center border rounded-2xl px-2.5 py-1 flex-1 @tablet:flex-initial"
-              style={{
-                backgroundColor: palette.softBgHex,
-                borderColor: palette.softBorderHex,
-              }}
-            >
-              <Users
-                className="w-4 h-4 shrink-0 mr-1.5"
-                style={{ color: palette.primaryTextHex }}
-                aria-hidden="true"
-              />
-              <select
-                id="action-grid-member-select"
-                aria-label="เลือกรายชื่อหรือกรองทีม"
-                value={rosterFilter}
-                onChange={(e) => setRosterFilter(e.target.value)}
-                className="min-h-[36px] bg-transparent text-xs @tablet:text-sm font-display font-semibold text-[#1D2D26] focus:outline-none cursor-pointer pr-1 max-w-[230px]"
-              >
-                <option value="all">ทุกคน ({members.length} คน)</option>
-                <optgroup label="กรองตามกลุ่ม / สถานะ">
-                  <option value="pending">เฉพาะยังไม่เช็คอิน</option>
-                  <option value="team:elder">เฉพาะทีมพี่โต</option>
-                  <option value="team:senior">เฉพาะทีมเด็กโต</option>
-                  <option value="team:junior">เฉพาะทีมเด็กเล็ก</option>
-                </optgroup>
-                {TEAM_ORDER.map((teamId) => {
-                  const teamMembers = members.filter((m) => m.team === teamId);
-                  if (teamMembers.length === 0) return null;
-                  return (
-                    <optgroup key={teamId} label={`เลือกชื่อ · ${TEAM_META[teamId].name}`}>
-                      {teamMembers.map((m) => (
-                        <option key={m.id} value={`member:${m.id}`}>
-                          {m.nickname} ({m.fullName})
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                })}
-              </select>
-            </div>
-
-            {rosterFilter !== 'all' && (
-              <button
-                type="button"
-                onClick={() => setRosterFilter('all')}
-                title="ล้างตัวกรองเพื่อดูทุกคน"
-                aria-label="ล้างตัวกรองเพื่อดูทุกคน"
-                className="min-h-[44px] min-w-[44px] px-2.5 rounded-2xl bg-white hover:bg-[#FFF1F2] border border-[#F5D0E0] text-xs font-display font-semibold text-[#BE123C] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Saturday Free Day Notice */}
@@ -488,21 +413,6 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                 const eligibleMembers = members.filter((m) =>
                   isMemberAllowedForAction(m, action.id, permissions, schedule.isSaturdayFreeDay)
                 );
-                const filteredMembers = eligibleMembers.filter((m) => {
-                  if (selectedMemberId !== 'all') {
-                    return m.id === selectedMemberId;
-                  }
-                  if (teamFilter === 'pending') {
-                    return (
-                      action.id === 'deposit_charge' ||
-                      !hasDoneActionToday(logs, m.id, action.id, clock.dateKey)
-                    );
-                  }
-                  if (teamFilter !== 'all') {
-                    return m.team === teamFilter;
-                  }
-                  return true;
-                });
                 const verificationMode = permissions[action.id]?.verificationMode ?? 'pin';
                 const cameraAllowed =
                   verificationMode === 'both' || verificationMode === 'camera';
@@ -649,17 +559,9 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                     <div className="text-center py-5 text-[#52645B] text-xs @tablet:text-sm">
                       ยังไม่มีรายชื่อที่มีสิทธิ์กดปุ่มนี้ (พี่เลี้ยงตั้งค่าเพิ่มได้ที่ปุ่มเลือกรายชื่อสิทธิ์ด้านบน)
                     </div>
-                  ) : filteredMembers.length === 0 ? (
-                    <div className="text-center py-4 text-[#52645B] text-xs @tablet:text-sm">
-                      {selectedMember
-                        ? `${selectedMember.nickname} ไม่ได้อยู่ในกลุ่มสิทธิ์ของปุ่มนี้`
-                        : teamFilter === 'pending'
-                        ? 'สมาชิกในปุ่มนี้เช็คอินครบทุกคนแล้ว 🎉'
-                        : 'ไม่มีรายชื่อในทีมที่เลือกสำหรับปุ่มนี้'}
-                    </div>
                   ) : (
                     TEAM_ORDER.map((teamId) => {
-                      const teamKids = filteredMembers.filter((m) => m.team === teamId);
+                      const teamKids = eligibleMembers.filter((m) => m.team === teamId);
                       if (teamKids.length === 0) return null;
 
                       return (
@@ -677,9 +579,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
                           <div
                             className={`grid gap-2 ${
-                              selectedMember
-                                ? 'grid-cols-1 max-w-md'
-                                : isSingleAction
+                              isSingleAction
                                 ? 'grid-cols-2 @tablet:grid-cols-3 @desktop:grid-cols-4'
                                 : 'grid-cols-2 @tablet:grid-cols-3 @desktop:grid-cols-2'
                             }`}

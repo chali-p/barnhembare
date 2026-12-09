@@ -66,6 +66,9 @@
         "caregiverRequirePin": {
           "type": "boolean"
         },
+        "caregiverRequireCamera": {
+          "type": "boolean"
+        },
         "caregiverEarlyUnlockDateKey": {
           "type": "string",
           "maxLength": 10

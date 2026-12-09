@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  History,
   ImagePlus,
   KeyRound,
   LayoutGrid,
@@ -21,6 +22,7 @@ import { CREATOR_DEFAULT_PIN, TEAM_META } from '../data/initialData';
 import {
   AppSettings,
   Caregiver,
+  CheckInLog,
   KidExtraCategory,
   KidExtraRecord,
   Member,
@@ -58,6 +60,7 @@ export interface KidExtraSubmissionPayload {
 interface KidExtrasModalProps {
   members: Member[];
   caregivers: Caregiver[];
+  logs?: CheckInLog[];
   records: KidExtraRecord[];
   settings: AppSettings;
   clock: EffectiveClock;
@@ -265,6 +268,7 @@ function formatThaiShortDateKey(dateKey: string): string {
 export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
   members,
   caregivers,
+  logs = [],
   records,
   settings,
   clock,
@@ -276,9 +280,12 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
   onOpenChangePin,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'menu' | 'history'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'history' | 'checkin_history'>('menu');
   const [selectedCategory, setSelectedCategory] = useState<KidExtraCategory | null>(null);
   const [historyFilter, setHistoryFilter] = useState<KidExtraCategory | 'all'>('all');
+  const [checkInDateFilter, setCheckInDateFilter] = useState<string>('all');
+  const [checkInMemberFilter, setCheckInMemberFilter] = useState<string>('all');
+  const [checkInActionFilter, setCheckInActionFilter] = useState<string>('all');
 
   // Shared Form State
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
@@ -317,6 +324,43 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
     () => records.filter((r) => r.status === 'pending').length,
     [records]
   );
+
+  const todayCheckInCount = useMemo(
+    () => logs.filter((l) => l.dateKey === clock.dateKey).length,
+    [logs, clock.dateKey]
+  );
+
+  const availableCheckInDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of logs) {
+      if (l.dateKey) set.add(l.dateKey);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [logs]);
+
+  const availableCheckInActions = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of logs) {
+      if (l.actionLabel) set.add(l.actionLabel);
+    }
+    return Array.from(set);
+  }, [logs]);
+
+  const filteredCheckInLogs = useMemo(() => {
+    return logs.filter((l) => {
+      if (checkInDateFilter === 'today' && l.dateKey !== clock.dateKey) return false;
+      if (
+        checkInDateFilter !== 'all' &&
+        checkInDateFilter !== 'today' &&
+        l.dateKey !== checkInDateFilter
+      ) {
+        return false;
+      }
+      if (checkInMemberFilter !== 'all' && l.memberId !== checkInMemberFilter) return false;
+      if (checkInActionFilter !== 'all' && l.actionLabel !== checkInActionFilter) return false;
+      return true;
+    });
+  }, [logs, checkInDateFilter, checkInMemberFilter, checkInActionFilter, clock.dateKey]);
 
   // Latest clothing size & health metrics per member
   const latestSizeByMember = useMemo(() => {
@@ -662,7 +706,7 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
               <p className="text-xs text-[#7C4D33] truncate mt-0.5">
                 {activeCategoryCfg
                   ? activeCategoryCfg.subtitle
-                  : 'แจ้งเจ็บป่วย · ของหาย · เบิกซื้อของ · ใบเสร็จ · ไซส์เสื้อผ้า · น้ำหนัก–ส่วนสูง · เปลี่ยนรหัส PIN'}
+                  : 'แจ้งเจ็บป่วย · ของหาย · เบิกซื้อของ · ใบเสร็จ · ไซส์เสื้อผ้า · น้ำหนัก–ส่วนสูง · เปลี่ยน PIN · ประวัติบันทึกรายการ'}
               </p>
             </div>
           </div>
@@ -679,11 +723,11 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
 
         {/* Top Switcher Tabs (hidden when camera is active) */}
         {!showCameraView && (
-          <div className="flex items-center gap-2 px-4 @tablet:px-6 py-2.5 bg-[#FFFDF7] border-b border-[#FCE7F3]">
+          <div className="flex flex-wrap items-center gap-2 px-4 @tablet:px-6 py-2.5 bg-[#FFFDF7] border-b border-[#FCE7F3]">
             <button
               type="button"
               onClick={() => setActiveTab('menu')}
-              className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-2xl font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`flex-1 min-w-[140px] min-h-[40px] px-3 py-1.5 rounded-2xl font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 activeTab === 'menu'
                   ? 'bg-[#DB2777] text-white shadow-xs'
                   : 'bg-[#FDF2F8] text-[#9D174D] hover:bg-[#FCE7F3]'
@@ -696,9 +740,24 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
               type="button"
               onClick={() => {
                 setSelectedCategory(null);
+                setActiveTab('checkin_history');
+              }}
+              className={`flex-1 min-w-[140px] min-h-[40px] px-3 py-1.5 rounded-2xl font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                activeTab === 'checkin_history'
+                  ? 'bg-[#059669] text-white shadow-xs'
+                  : 'bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]'
+              }`}
+            >
+              <History className="w-4 h-4 shrink-0" />
+              <span>ประวัติบันทึกรายการ ({logs.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategory(null);
                 setActiveTab('history');
               }}
-              className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-2xl font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`flex-1 min-w-[140px] min-h-[40px] px-3 py-1.5 rounded-2xl font-display font-bold text-xs @tablet:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                 activeTab === 'history'
                   ? 'bg-[#DB2777] text-white shadow-xs'
                   : 'bg-[#FDF2F8] text-[#9D174D] hover:bg-[#FCE7F3]'
@@ -814,7 +873,7 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
                 <button
                   type="button"
                   onClick={onOpenChangePin}
-                  className="col-span-1 @tablet:col-span-2 text-left rounded-2xl border-2 p-4 transition-all cursor-pointer active:scale-[0.99] flex items-start gap-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] border-[#FDBA74]"
+                  className="text-left rounded-2xl border-2 p-4 transition-all cursor-pointer active:scale-[0.99] flex items-start gap-3.5 bg-[#FFF7ED] hover:bg-[#FFEDD5] border-[#FDBA74]"
                 >
                   <div className="w-12 h-12 rounded-2xl bg-white/90 border border-white shadow-xs flex items-center justify-center text-2xl shrink-0">
                     🔐
@@ -829,6 +888,41 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
                     <p className="text-xs text-[#6B442A] mt-1 leading-relaxed">
                       เลือกชื่อตัวเอง ยืนยันรหัสเดิม และตั้งรหัส PIN 4 หลักใหม่ด้วยตนเอง
                     </p>
+                  </div>
+                </button>
+
+                {/* 8. Routine Check-In History Log */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(null);
+                    setActiveTab('checkin_history');
+                  }}
+                  className="text-left rounded-2xl border-2 p-4 transition-all cursor-pointer active:scale-[0.99] flex items-start gap-3.5 bg-[#ECFDF5] hover:bg-[#D1FAE5] border-[#6EE7B7]"
+                >
+                  <div className="w-12 h-12 rounded-2xl bg-white/90 border border-white shadow-xs flex items-center justify-center text-2xl shrink-0">
+                    📜
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-sm @tablet:text-base text-[#4A2511] leading-snug">
+                        8. ประวัติบันทึกรายการ
+                      </span>
+                      <History className="w-4 h-4 shrink-0 text-[#047857]" />
+                    </div>
+                    <p className="text-xs text-[#6B442A] mt-1 leading-relaxed">
+                      ดูประวัติการเช็คอินประจำวันของเด็กๆ ทั้งหมด แยกตามวันที่ กิจกรรม และรายชื่อ
+                    </p>
+                    <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold">
+                      <span className="px-2 py-0.5 rounded-full bg-[#D1FAE5] text-[#047857] tabular-nums">
+                        วันนี้ {todayCheckInCount} รายการ
+                      </span>
+                      {logs.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-white text-[#4A2511] border border-[#A7F3D0] tabular-nums">
+                          ทั้งหมด {logs.length}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </button>
               </div>
@@ -1345,6 +1439,179 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
                 </button>
               </div>
             </form>
+          ) : activeTab === 'checkin_history' ? (
+            /* CHECK-IN ROUTINE HISTORY TAB (8. ประวัติบันทึกรายการ) */
+            <div className="space-y-4">
+              {/* Filter Bar */}
+              <div className="rounded-2xl bg-[#ECFDF5]/60 border border-[#A7F3D0] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-display font-bold text-sm text-[#065F46] flex items-center gap-1.5">
+                    <History className="w-4 h-4 shrink-0" />
+                    <span>ประวัติบันทึกรายการเช็คอิน ({filteredCheckInLogs.length} รายการ)</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCheckInDateFilter('all')}
+                      className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-display font-bold border cursor-pointer ${
+                        checkInDateFilter === 'all'
+                          ? 'bg-[#047857] text-white border-[#047857]'
+                          : 'bg-white text-[#065F46] border-[#A7F3D0] hover:bg-[#D1FAE5]/50'
+                      }`}
+                    >
+                      ทั้งหมด ({logs.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckInDateFilter('today')}
+                      className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-display font-bold border cursor-pointer ${
+                        checkInDateFilter === 'today'
+                          ? 'bg-[#047857] text-white border-[#047857]'
+                          : 'bg-white text-[#065F46] border-[#A7F3D0] hover:bg-[#D1FAE5]/50'
+                      }`}
+                    >
+                      วันนี้ ({todayCheckInCount})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 @tablet:grid-cols-3 gap-2">
+                  <select
+                    aria-label="กรองตามวันที่"
+                    value={checkInDateFilter}
+                    onChange={(e) => setCheckInDateFilter(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-[#A7F3D0] bg-white text-xs font-medium text-[#4A2511]"
+                  >
+                    <option value="all">ทุกวันที่</option>
+                    <option value="today">วันนี้ ({formatThaiShortDateKey(clock.dateKey)})</option>
+                    {availableCheckInDates
+                      .filter((dk) => dk !== clock.dateKey)
+                      .map((dk) => (
+                        <option key={dk} value={dk}>
+                          {formatThaiShortDateKey(dk)}
+                        </option>
+                      ))}
+                  </select>
+
+                  <select
+                    aria-label="กรองตามรายชื่อเด็ก"
+                    value={checkInMemberFilter}
+                    onChange={(e) => setCheckInMemberFilter(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-[#A7F3D0] bg-white text-xs font-medium text-[#4A2511]"
+                  >
+                    <option value="all">ดูทุกคน ({members.length} คน)</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nickname} ({m.fullName})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="กรองตามกิจกรรม"
+                    value={checkInActionFilter}
+                    onChange={(e) => setCheckInActionFilter(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-[#A7F3D0] bg-white text-xs font-medium text-[#4A2511]"
+                  >
+                    <option value="all">ทุกกิจกรรม</option>
+                    {availableCheckInActions.map((act) => (
+                      <option key={act} value={act}>
+                        {act}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {filteredCheckInLogs.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#A7F3D0] bg-[#FFFDF7] p-8 text-center space-y-2">
+                  <p className="font-display font-bold text-sm text-[#065F46]">
+                    ไม่พบประวัติบันทึกรายการตามตัวกรองที่เลือก
+                  </p>
+                  {(checkInDateFilter !== 'all' ||
+                    checkInMemberFilter !== 'all' ||
+                    checkInActionFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckInDateFilter('all');
+                        setCheckInMemberFilter('all');
+                        setCheckInActionFilter('all');
+                      }}
+                      className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-display font-bold cursor-pointer"
+                    >
+                      ดูทั้งหมด
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredCheckInLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-2xl border border-[#D1FAE5] bg-white p-3.5 shadow-2xs flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-display font-bold text-sm text-[#4A2511]">
+                            {log.memberNickname}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F3F4F6] text-[#4B5563] text-[11px] font-semibold">
+                            {TEAM_META[log.memberTeam]?.shortName || log.memberTeam}
+                          </span>
+                          <span className="text-[11px] text-[#7C4D33] tabular-nums">
+                            · {formatThaiShortDateKey(log.dateKey)} {log.timeString} น.
+                          </span>
+                        </div>
+
+                        <div className="text-sm font-semibold text-[#065F46]">
+                          {log.actionLabel}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {log.fineAmount > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] font-semibold tabular-nums">
+                              สาย {log.lateMinutes} นาที · ปรับ {log.fineAmount} บ.
+                              {log.finePaid ? ' (ชำระแล้ว)' : ''}
+                            </span>
+                          ) : log.verifiedByAdmin ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] font-semibold">
+                              พี่เลี้ยงช่วยกดยืนยัน
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#047857] font-semibold">
+                              {log.verificationMethod === 'camera'
+                                ? 'ยืนยันด้วยกล้อง'
+                                : log.verificationMethod === 'no_pin'
+                                ? 'กดชื่ออย่างเดียว'
+                                : 'ยืนยัน PIN'}
+                            </span>
+                          )}
+                          {log.note && (
+                            <span className="text-[#6B442A]">📝 {log.note}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {log.photoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxPhoto(log.photoDataUrl!)}
+                          className="shrink-0 rounded-xl overflow-hidden border border-[#A7F3D0] hover:opacity-90 cursor-pointer"
+                          title="แตะเพื่อดูภาพขนาดใหญ่"
+                        >
+                          <img
+                            src={log.photoDataUrl}
+                            alt={`ภาพเช็คอินของ ${log.memberNickname}`}
+                            className="w-12 h-14 object-cover"
+                          />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : (
             /* HISTORY & SUMMARY TAB */
             <div className="space-y-4">

@@ -452,7 +452,7 @@ export function evaluateUrgentLeaveImpact(
   const daySchedule = getEffectiveDaySchedule(
     dt.getDay(),
     isHolidayWeekday,
-    settings.caregiverWeekendSchoolDay
+    false
   );
 
   const shiftCode = getScheduledShiftForCaregiver(caregiverId, daySchedule);
