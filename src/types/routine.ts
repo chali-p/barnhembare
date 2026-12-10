@@ -4,7 +4,7 @@ export type Gender = 'ชาย' | 'หญิง';
 
 export type PhoneStatus = 'stored' | 'with_kid' | 'charging_deposit';
 
-export type DayMode = 'auto' | 'normal' | 'holiday';
+export type DayMode = 'auto' | 'normal' | 'holiday' | 'school';
 
 export type HolidaySubMode = 'with_caretaker' | 'no_caretaker' | 'last_night';
 
@@ -78,6 +78,7 @@ export interface CustomAction {
   fineStartTime?: string; // "HH:MM"
   finePerMinute?: number;
   fineCap?: number; // 0 = unlimited
+  enabled?: boolean; // Toggle button ON/OFF in settings (default true)
 }
 
 export interface Member {
@@ -159,6 +160,7 @@ export interface ActionPermission {
   customFineStartTime?: string; // "HH:MM" — starts fining/penalizing AT this time (separate from button close time)
   customFinePerMinute?: number; // Baht per late minute (1..500)
   customFineCap?: number; // Max Baht per check-in (0 = unlimited)
+  enabled?: boolean; // Toggle button ON/OFF in settings (default true)
 }
 
 export interface MockTimeConfig {
@@ -199,6 +201,7 @@ export interface AppSettings {
   lineNotifyOnPinCheckIn: boolean; // Also send text/flex alert to LINE OA when confirming via Name+PIN
   lineCustomTargetId: string; // Optional LINE Group/User ID override (non-secret routing ID)
   caregiverWeekendSchoolDay: boolean; // ถ้ามีเด็กไปโรงเรียนวันเสาร์-อาทิตย์ ย้ายกะ B -> กะ A
+  caregiverAttendanceEnabled?: boolean; // เปิด-ปิดโหมดลงเวลาเข้า-ออกงานพนักงาน (ค่าเริ่มต้น true · ปิด = เหลือเฉพาะแจ้งลาปฏิทิน + ขึ้นเวรเข้างานอัตโนมัติ)
   caregiverRequirePin: boolean; // บังคับใส่ PIN 4 หลักก่อนกดเข้างานพี่เลี้ยง (ค่าเริ่มต้น true)
   caregiverRequireCamera?: boolean; // บังคับเช็คอิน-เช็คเอาท์ด้วยกล้องเท่านั้น (ค่าเริ่มต้น false)
   caregiverLineNotifyEnabled: boolean; // ส่งแจ้งเตือน/ภาพถ่ายเข้า-ออกงานพี่เลี้ยงเข้า LINE OA
@@ -414,6 +417,47 @@ export interface OffHoursDailySummary {
   createdAtIso: string;
 }
 
+export type DrivingOtDriverId = 'cg-kik' | 'cg-kuk';
+
+export type DrivingOtLogStatus = 'driving' | 'pending' | 'approved' | 'rejected';
+
+export interface DrivingOtLog {
+  id: string;
+  driverId: DrivingOtDriverId;
+  driverName: string; // e.g., 'พี่กิ๊ก' | 'พี่กุ๊ก'
+  destination: string; // Selected Quick Chip or custom location
+  note?: string; // Additional mission details
+  dateKey: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  startMs: number;
+  endTime?: string; // HH:MM
+  endMs?: number;
+  durationMinutes?: number; // Integer net minutes
+  hoursNet?: number; // Rounded decimal hours (e.g. 2.5)
+  status: DrivingOtLogStatus;
+  reviewedBy?: string; // e.g., 'พี่เหว่า (ผู้จัดการ)'
+  reviewedAtIso?: string;
+  reviewNote?: string;
+  createdAtIso: string;
+}
+
+export type DrivingOtRedemptionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface DrivingOtRedemption {
+  id: string;
+  driverId: DrivingOtDriverId;
+  driverName: string; // 'พี่กิ๊ก' | 'พี่กุ๊ก'
+  leaveDate: string; // YYYY-MM-DD requested holiday date
+  daysRequested: number; // Default 1 (1 day = 8 hours)
+  hoursDeducted: number; // Default 8 (daysRequested * 8)
+  reason?: string;
+  status: DrivingOtRedemptionStatus;
+  reviewedBy?: string;
+  reviewedAtIso?: string;
+  reviewNote?: string;
+  createdAtIso: string;
+}
+
 export interface AppStateData {
   members: Member[];
   logs: CheckInLog[];
@@ -428,6 +472,8 @@ export interface AppStateData {
   offHoursLogs: OffHoursLog[];
   offHoursOtps: OffHoursOtp[];
   offHoursSummaries: OffHoursDailySummary[];
+  drivingOtLogs: DrivingOtLog[];
+  drivingOtRedemptions: DrivingOtRedemption[];
   settings: AppSettings;
 }
 
@@ -447,4 +493,8 @@ export interface ActionDefinition {
   fineConfig?: ActionFineConfig;
   resolvedStartTime?: string;
   resolvedEndTime?: string;
+  isLockedOutsideWindow?: boolean;
+  ruleStartTime?: string;
+  ruleEndTime?: string;
+  ruleWindowLabel?: string;
 }

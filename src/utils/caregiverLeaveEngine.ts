@@ -445,9 +445,10 @@ export function evaluateUrgentLeaveImpact(
   const calInfo = analyzeThaiCalendarDay(dt, settings.customHolidays);
   const isHolidayWeekday =
     settings.dayMode === 'holiday' ||
-    calInfo.category === 'public_holiday' ||
-    calInfo.category === 'long_weekend' ||
-    calInfo.category === 'holiday_last_night';
+    (settings.dayMode === 'auto' &&
+      (calInfo.category === 'public_holiday' ||
+        calInfo.category === 'long_weekend' ||
+        calInfo.category === 'holiday_last_night'));
 
   const daySchedule = getEffectiveDaySchedule(
     dt.getDay(),

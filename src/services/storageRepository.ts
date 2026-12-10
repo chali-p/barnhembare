@@ -85,6 +85,10 @@ class LocalStorageRoutineRepository implements RoutineRepository {
             ? parsed.settings.lineCustomTargetId
             : '',
         caregiverWeekendSchoolDay: false,
+        caregiverAttendanceEnabled:
+          typeof parsed.settings?.caregiverAttendanceEnabled === 'boolean'
+            ? parsed.settings.caregiverAttendanceEnabled
+            : true,
         caregiverRequirePin:
           typeof parsed.settings?.caregiverRequirePin === 'boolean'
             ? parsed.settings.caregiverRequirePin
@@ -201,6 +205,10 @@ class LocalStorageRoutineRepository implements RoutineRepository {
         offHoursLogs: Array.isArray(parsed.offHoursLogs) ? parsed.offHoursLogs : [],
         offHoursOtps: Array.isArray(parsed.offHoursOtps) ? parsed.offHoursOtps : [],
         offHoursSummaries: Array.isArray(parsed.offHoursSummaries) ? parsed.offHoursSummaries : [],
+        drivingOtLogs: Array.isArray(parsed.drivingOtLogs) ? parsed.drivingOtLogs : [],
+        drivingOtRedemptions: Array.isArray(parsed.drivingOtRedemptions)
+          ? parsed.drivingOtRedemptions
+          : [],
         settings: loadedSettings,
       };
     } catch {

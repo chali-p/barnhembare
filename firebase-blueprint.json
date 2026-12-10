@@ -7,7 +7,7 @@
       "properties": {
         "dayMode": {
           "type": "string",
-          "enum": ["auto", "normal", "holiday"],
+          "enum": ["auto", "normal", "holiday", "school"],
           "maxLength": 20
         },
         "holidaySubMode": {
@@ -61,6 +61,9 @@
           "maxLength": 24
         },
         "caregiverWeekendSchoolDay": {
+          "type": "boolean"
+        },
+        "caregiverAttendanceEnabled": {
           "type": "boolean"
         },
         "caregiverRequirePin": {
@@ -614,6 +617,9 @@
         "customFineCap": {
           "type": "number"
         },
+        "enabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -691,6 +697,9 @@
         },
         "fineCap": {
           "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
         },
         "updatedAt": {
           "type": "string",
@@ -1099,6 +1108,180 @@
         "updatedAt"
       ]
     },
+    "DrivingOtLog": {
+      "title": "DrivingOtLog",
+      "description": "Driving OT trip record for cg-kik and cg-kuk with manager approval status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "driverId": {
+          "type": "string",
+          "enum": ["cg-kik", "cg-kuk"],
+          "maxLength": 16
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "destination": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "startTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "startMs": {
+          "type": "number"
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "endMs": {
+          "type": "number"
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "hoursNet": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["driving", "pending", "approved", "rejected"],
+          "maxLength": 16
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "reviewedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "driverId",
+        "driverName",
+        "destination",
+        "dateKey",
+        "startTime",
+        "startMs",
+        "status",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DrivingOtRedemption": {
+      "title": "DrivingOtRedemption",
+      "description": "Holiday redemption request (8 OT hours = 1 day) for cg-kik and cg-kuk with manager approval status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "driverId": {
+          "type": "string",
+          "enum": ["cg-kik", "cg-kuk"],
+          "maxLength": 16
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "leaveDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "daysRequested": {
+          "type": "number"
+        },
+        "hoursDeducted": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 16
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "reviewedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "reviewNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "driverId",
+        "driverName",
+        "leaveDate",
+        "daysRequested",
+        "hoursDeducted",
+        "status",
+        "createdAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized admin role document keyed by Firebase Auth UID.",
@@ -1161,6 +1344,14 @@
     "/households/{householdId}/offHoursSummaries/{summaryId}": {
       "schema": { "$ref": "#/entities/OffHoursDailySummary" },
       "description": "Real-time locked daily off-hours totals per person and date."
+    },
+    "/households/{householdId}/drivingOtLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DrivingOtLog" },
+      "description": "Real-time driving OT mission logs for cg-kik and cg-kuk."
+    },
+    "/households/{householdId}/drivingOtRedemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/DrivingOtRedemption" },
+      "description": "Real-time OT holiday redemption requests for cg-kik and cg-kuk."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },

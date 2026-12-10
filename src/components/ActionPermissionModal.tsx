@@ -17,7 +17,6 @@ import {
   ActionId,
   ActionPenaltyType,
   ActionPermission,
-  ActionScheduleDayKey,
   BuiltInActionId,
   Caregiver,
   CustomAction,
@@ -28,14 +27,12 @@ import {
 } from '../types/routine';
 import {
   BUILTIN_DEFAULT_FINE_CONFIG,
-  BUILTIN_DEFAULT_SCHEDULE_DAYS,
   BUILTIN_DEFAULT_TIME_WINDOWS,
-  getBuiltInDefaultDayRuleNote,
-  getCustomActionDefaultScheduleDays,
+  isBuiltInActionEnabled,
+  isCustomActionEnabled,
   resolveActionPenaltyType,
   resolveBuiltInFineConfig,
 } from '../utils/scheduleEngine';
-import { ActionDaySelector } from './ActionDaySelector';
 import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
@@ -81,9 +78,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
   const [editEndTime, setEditEndTime] = useState('20:00');
   const [editTimeWindowLabel, setEditTimeWindowLabel] = useState('');
   const [editScheduleType, setEditScheduleType] = useState<CustomActionScheduleType>('everyday');
-  const [editScheduleDays, setEditScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(
-    undefined
-  );
   const [editFineEnabled, setEditFineEnabled] = useState(false);
   const [editPenaltyType, setEditPenaltyType] = useState<ActionPenaltyType>('none');
   const [editFineStartTime, setEditFineStartTime] = useState('07:21');
@@ -136,7 +130,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
       setEditStartTime(ca?.startTime ?? '08:00');
       setEditEndTime(ca?.endTime ?? '20:00');
       setEditScheduleType(ca?.scheduleType ?? 'everyday');
-      setEditScheduleDays(ca?.scheduleDays);
       setEditTimeWindowLabel('');
       const pType = resolveActionPenaltyType(ca?.fineEnabled, ca?.penaltyType);
       setEditFineEnabled(pType !== 'none');
@@ -159,7 +152,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
       setEditTimeWindowLabel(
         permission.customTimeWindowLabel || base?.timeWindowLabel || action.timeWindowLabel
       );
-      setEditScheduleDays(permission.customScheduleDays);
       setEditFineEnabled(resolvedFine.enabled);
       setEditPenaltyType(resolvedFine.penaltyType);
       setEditFineStartTime(resolvedFine.startTime);
@@ -201,7 +193,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
           startTime: start,
           endTime: end,
           scheduleType: editScheduleType,
-          scheduleDays: editScheduleDays,
+          scheduleDays: undefined,
           fineEnabled: editPenaltyType !== 'none',
           penaltyType: editPenaltyType,
           fineStartTime: fineStart,
@@ -239,7 +231,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
-        customScheduleDays: editScheduleDays,
+        customScheduleDays: undefined,
         customFineEnabled: fineChanged ? editPenaltyType !== 'none' : undefined,
         customPenaltyType: fineChanged ? editPenaltyType : undefined,
         customFineStartTime: fineChanged ? fineStart : undefined,
@@ -250,7 +242,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
 
     setEditDetailsMsg({
       type: 'ok',
-      text: 'บันทึกข้อความ ช่วงเวลา วันที่เปิดใช้งาน และบทลงโทษเรียบร้อยแล้ว',
+      text: 'บันทึกข้อความ ช่วงเวลา และบทลงโทษเรียบร้อยแล้ว',
     });
     setShowEditDetails(false);
   };
@@ -263,9 +255,33 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
       mode: permission.mode,
       allowedMemberIds: permission.allowedMemberIds,
       verificationMode: permission.verificationMode,
+      enabled: permission.enabled,
     });
     setEditDetailsMsg({ type: 'ok', text: 'คืนค่าข้อความและเวลาเริ่มต้นแล้ว' });
     setShowEditDetails(false);
+  };
+
+  const matchedCustomAction = action.isCustom
+    ? customActions.find((item) => item.id === action.id)
+    : undefined;
+  const isActionEnabled = action.isCustom
+    ? matchedCustomAction
+      ? isCustomActionEnabled(matchedCustomAction, { [action.id]: permission })
+      : permission.enabled !== false
+    : isBuiltInActionEnabled(action.id as BuiltInActionId, { [action.id]: permission });
+
+  const handleToggleEnabled = () => {
+    const nextEnabled = !isActionEnabled;
+    onUpdatePermission(action.id, {
+      ...permission,
+      enabled: nextEnabled,
+    });
+    if (action.isCustom && matchedCustomAction && onUpdateCustomAction) {
+      onUpdateCustomAction({
+        ...matchedCustomAction,
+        enabled: nextEnabled,
+      });
+    }
   };
 
   const toggleTeam = (team: TeamId) => {
@@ -389,6 +405,48 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
             </div>
           ) : (
             <div className="space-y-5">
+              {/* Enable / Disable Button Toggle */}
+              <div
+                className={`rounded-2xl border-2 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 ${
+                  isActionEnabled
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0]'
+                    : 'bg-[#F8FAFC] border-[#CBD5E1]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="font-display font-bold text-sm text-[#4A2511]">
+                    สถานะการใช้งานปุ่มคำสั่ง
+                  </p>
+                  <p className="text-[11px] text-[#7C4D33]">
+                    {isActionEnabled
+                      ? 'กำลังเปิดแสดงปุ่มนี้ให้เด็กกดตามเวลาที่กำหนด'
+                      : 'ปิดใช้งานปุ่มนี้ชั่วคราว (จะไม่แสดงบนหน้าเด็ก)'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isActionEnabled}
+                  onClick={handleToggleEnabled}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                    isActionEnabled
+                      ? 'bg-[#059669] border-[#059669] text-white hover:bg-[#047857]'
+                      : 'bg-white border-[#94A3B8] text-[#475569] hover:bg-[#F1F5F9]'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded flex items-center justify-center border ${
+                      isActionEnabled
+                        ? 'bg-white border-white text-[#059669]'
+                        : 'bg-[#F1F5F9] border-[#94A3B8]'
+                    }`}
+                  >
+                    {isActionEnabled && <Check className="w-3 h-3" />}
+                  </span>
+                  <span>{isActionEnabled ? 'เปิดใช้งานอยู่' : 'ปิดปุ่มอยู่'}</span>
+                </button>
+              </div>
+
               {/* Collapsible Edit Title / Description / Active Time Window */}
               <div className="rounded-2xl bg-[#FDF2F8]/80 border border-[#FBCFE8] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -398,7 +456,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                       <span>แก้ไขข้อความและช่วงเวลาของปุ่ม</span>
                     </p>
                     <p className="text-[11px] text-[#7C4D33] mt-0.5 truncate">
-                      {action.scheduleDaysLabel ? `เฉพาะวัน: ${action.scheduleDaysLabel} · ` : ''}
                       {action.fineConfig?.enabled
                         ? action.fineConfig.penaltyType === 'free_day'
                           ? `หักฟรีเดย์ ${action.fineConfig.startTime} น. · `
@@ -494,22 +551,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                       </div>
                     </div>
 
-                    <ActionDaySelector
-                      value={editScheduleDays}
-                      defaultDays={
-                        action.isCustom
-                          ? getCustomActionDefaultScheduleDays(editScheduleType)
-                          : BUILTIN_DEFAULT_SCHEDULE_DAYS[action.id as BuiltInActionId] ?? []
-                      }
-                      defaultHint={action.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
-                      systemRuleNote={
-                        action.isCustom
-                          ? undefined
-                          : getBuiltInDefaultDayRuleNote(action.id as BuiltInActionId)
-                      }
-                      onChange={setEditScheduleDays}
-                    />
-
                     <ActionFineSelector
                       enabled={editFineEnabled}
                       penaltyType={editPenaltyType}
@@ -531,7 +572,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                     {action.isCustom ? (
                       <div>
                         <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                          รูปแบบการแสดงเวลา
+                          โหมดวันที่เปิดใช้
                         </label>
                         <select
                           value={editScheduleType}
@@ -540,10 +581,10 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                           }
                           className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
                         >
-                          <option value="everyday">ทุกวันตามเวลาที่กำหนด</option>
-                          <option value="school_weekdays">เฉพาะวันเรียนปกติ</option>
-                          <option value="weekends_holidays">เฉพาะวันหยุด / เสาร์-อาทิตย์</option>
-                          <option value="always">แสดงตลอด 24 ชม.</option>
+                          <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
+                          <option value="weekends_holidays">🏖️ เฉพาะวันหยุด</option>
+                          <option value="everyday">ทั้งวันไปโรงเรียนและวันหยุด (ตามเวลาที่กำหนด)</option>
+                          <option value="always">แสดงตลอด 24 ชม. (ทุกวัน)</option>
                         </select>
                       </div>
                     ) : (
@@ -573,7 +614,6 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
                             permission.customStartTime ||
                             permission.customEndTime ||
                             permission.customTimeWindowLabel ||
-                            Array.isArray(permission.customScheduleDays) ||
                             permission.customFineEnabled !== undefined ||
                             permission.customPenaltyType !== undefined ||
                             permission.customFineStartTime ||

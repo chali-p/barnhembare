@@ -3,6 +3,7 @@ import { CheckCircle2, KeyRound, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActionCheckInModal, CheckInSubmissionMeta } from './components/ActionCheckInModal';
 import { ActionPermissionModal } from './components/ActionPermissionModal';
+import { ActionSettingsModal } from './components/ActionSettingsModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminAccountRole, AdminPinModal } from './components/AdminPinModal';
 import { BearMascotHero, BearMascotSvg } from './components/BearMascotHero';
@@ -15,6 +16,7 @@ import {
   CaregiverShiftModal,
 } from './components/CaregiverShiftModal';
 import { ChangePinModal } from './components/ChangePinModal';
+import { DrivingOtModal } from './components/DrivingOtModal';
 import { DynamicActionGrid } from './components/DynamicActionGrid';
 import { FestivalAmbientBackdrop } from './components/FestivalAmbientBackdrop';
 import { FestivalThemeModal } from './components/FestivalThemeModal';
@@ -68,12 +70,15 @@ import {
   testSharedSheetWebhook,
 } from './services/googleSheetsService';
 import {
+  completeDrivingOtLogInCloud,
   completeOffHoursLogInCloud,
   deleteCaregiverLeaveFromCloud,
   deleteCaregiverLogFromCloud,
   deleteCaregiverLogsBatchFromCloud,
   deleteCheckInLogFromCloud,
   deleteCustomActionFromCloud,
+  deleteDrivingOtLogFromCloud,
+  deleteDrivingOtRedemptionFromCloud,
   deleteKidExtraRecordFromCloud,
   deleteMemberFromCloud,
   deleteOffHoursDailySummaryFromCloud,
@@ -84,12 +89,16 @@ import {
   markOffHoursDailySummarySheetSyncedInCloud,
   markOffHoursLogSheetSyncedInCloud,
   markOffHoursOtpUsedInCloud,
+  reviewDrivingOtLogInCloud,
+  reviewDrivingOtRedemptionInCloud,
   saveCaregiverClockInToCloud,
   saveCaregiverClockOutToCloud,
   saveCaregiverLeaveToCloud,
   saveCaregiverToCloud,
   saveCheckInLogToCloud,
   saveCustomActionToCloud,
+  saveDrivingOtLogToCloud,
+  saveDrivingOtRedemptionToCloud,
   saveHouseConfigToCloud,
   saveKidExtraRecordToCloud,
   saveMemberToCloud,
@@ -130,6 +139,9 @@ import {
   CaregiverShiftLog,
   CheckInLog,
   CustomAction,
+  DrivingOtDriverId,
+  DrivingOtLog,
+  DrivingOtRedemption,
   FaqItem,
   KidExtraRecord,
   Member,
@@ -138,6 +150,12 @@ import {
   OffHoursOtp,
   PhoneStatus,
 } from './types/routine';
+import {
+  computeDriverOtSummary,
+  DRIVING_OT_HOURS_PER_DAY,
+  getDrivingOtDriver,
+  roundHoursDecimal,
+} from './utils/drivingOtEngine';
 import { getBirthdayMembersForDate } from './utils/birthdayUtils';
 import {
   CAREGIVER_SHIFTS,
@@ -151,9 +169,12 @@ import {
 import { resolveActiveBearFestival } from './utils/bearFestivals';
 import { getLaundryScheduleForDate } from './utils/laundrySchedule';
 import {
+  ActiveScheduleMode,
   calculateActionLateFee,
+  evaluateActionCheckInTiming,
   getActiveSchedule,
   getEffectiveClock,
+  isEffectiveHolidayMode,
   resolveActionPenaltyType,
   resolveBuiltInFineConfig,
 } from './utils/scheduleEngine';
@@ -177,7 +198,9 @@ export default function App() {
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
+  const [actionSettingsOpen, setActionSettingsOpen] = useState(false);
   const [offHoursOpen, setOffHoursOpen] = useState(false);
+  const [drivingOtModalOpen, setDrivingOtModalOpen] = useState(false);
   const [changePinOpen, setChangePinOpen] = useState(false);
   const [festivalModalOpen, setFestivalModalOpen] = useState(false);
   const [mockTimeModalOpen, setMockTimeModalOpen] = useState(false);
@@ -358,11 +381,69 @@ export default function App() {
         });
       },
       onPermissions: (cloudPerms) => {
+        const legacyPairs: Record<string, [string, string][]> = {
+          breakfast: [
+            ['06:30', '06:40'],
+            ['06:00', '06:40'],
+          ],
+          go_school_junior: [
+            ['06:45', '07:01'],
+            ['06:45', '07:00'],
+          ],
+          go_school_senior: [
+            ['07:10', '07:25'],
+            ['07:10', '07:21'],
+            ['07:10', '07:20'],
+          ],
+        };
+        const legacyLabels = new Set([
+          '06:30–06:40 น.',
+          '06:00–06:40 น.',
+          '06:45–07:01 น.',
+          '06:45–07:00 น.',
+          '07:10–07:25 น.',
+          '07:10–07:21 น.',
+          '07:10–07:20 น.',
+        ]);
+
+        let migratedPerms = cloudPerms;
+        try {
+          const migKey = 'baan_nong_mee_morning_0608_migrated_v2';
+          if (!localStorage.getItem(migKey)) {
+            const nextMap = { ...cloudPerms };
+            (['breakfast', 'go_school_junior', 'go_school_senior'] as const).forEach((id) => {
+              const p = nextMap[id];
+              if (!p) return;
+              const matchesPair =
+                Boolean(p.customStartTime && p.customEndTime) &&
+                legacyPairs[id].some(
+                  ([s, e]) => p.customStartTime === s && p.customEndTime === e
+                );
+              const matchesLabel =
+                Boolean(p.customTimeWindowLabel) && legacyLabels.has(p.customTimeWindowLabel!);
+              if (matchesPair || matchesLabel) {
+                const {
+                  customStartTime: _cs,
+                  customEndTime: _ce,
+                  customTimeWindowLabel: _cl,
+                  ...rest
+                } = p;
+                nextMap[id] = rest;
+                void savePermissionToCloud(rest);
+              }
+            });
+            localStorage.setItem(migKey, '1');
+            migratedPerms = nextMap;
+          }
+        } catch {
+          // Ignore storage restrictions
+        }
+
         setState((prev) => ({
           ...prev,
           permissions: {
             ...prev.permissions,
-            ...cloudPerms,
+            ...migratedPerms,
           },
         }));
       },
@@ -412,6 +493,18 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           offHoursSummaries: cloudSummaries,
+        }));
+      },
+      onDrivingOtLogs: (cloudDrivingOtLogs) => {
+        setState((prev) => ({
+          ...prev,
+          drivingOtLogs: cloudDrivingOtLogs,
+        }));
+      },
+      onDrivingOtRedemptions: (cloudDrivingOtRedemptions) => {
+        setState((prev) => ({
+          ...prev,
+          drivingOtRedemptions: cloudDrivingOtRedemptions,
         }));
       },
     });
@@ -512,8 +605,21 @@ export default function App() {
     ) => {
       const targetAction = explicitAction ?? selectedAction;
       if (!targetAction) return;
+      if (targetAction.isLockedOutsideWindow) {
+        setToastMessage(
+          `ปุ่ม "${targetAction.shortLabel}" ล็อกอยู่นอกเวลา (เวลากติกา ${targetAction.ruleWindowLabel || targetAction.timeWindowLabel})`
+        );
+        return;
+      }
 
       const method = meta?.method ?? 'pin';
+      const timing = evaluateActionCheckInTiming(clock, targetAction);
+      const methodSuffix =
+        method === 'camera'
+          ? ' · ภาพถ่ายกล้อง'
+          : method === 'no_pin'
+          ? ' · กดชื่ออย่างเดียว'
+          : '';
       let lateMinutes = 0;
       let fineAmount = 0;
       let penaltyType: ActionPenaltyType = 'none';
@@ -553,20 +659,22 @@ export default function App() {
         deductFreeDay = fee.deductFreeDay;
         const baseNote =
           lateMinutes === 0
-            ? `${targetAction.shortLabel} ตรงเวลา (ก่อน ${effectiveFineConfig.startTime} น.)`
+            ? `สถานะ: ตรงเวลา (${targetAction.shortLabel} ก่อน ${effectiveFineConfig.startTime} น.)`
             : penaltyType === 'free_day'
-            ? `สาย ${lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)`
-            : `สาย ${lateMinutes} นาที (เริ่มปรับ ${effectiveFineConfig.startTime} น.)`;
-        note =
-          method === 'camera'
-            ? `${baseNote} · ภาพถ่ายกล้อง`
-            : method === 'no_pin'
-            ? `${baseNote} · กดชื่ออย่างเดียว`
-            : baseNote;
+            ? `สถานะ: เกินเวลา / ย้อนหลัง · สาย ${lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)`
+            : `สถานะ: เกินเวลา / ย้อนหลัง · สาย ${lateMinutes} นาที (เริ่มปรับ ${effectiveFineConfig.startTime} น.)`;
+        note = `${baseNote}${methodSuffix}`;
+      } else if (timing.hasRuleWindow) {
+        lateMinutes = timing.isLateGrace ? timing.lateMinutes : 0;
+        const extraNote =
+          targetAction.id === 'homework_extend' ? ' · ได้รับสิทธิ์คืนมือถือ 22:45 น.' : '';
+        note = timing.isLateGrace
+          ? `สถานะ: เกินเวลา / ย้อนหลัง (+${timing.lateMinutes} นาที หลัง ${targetAction.ruleEndTime} น.)${extraNote}${methodSuffix}`
+          : `สถานะ: ตรงเวลา${extraNote}${methodSuffix}`;
       } else if (targetAction.id === 'homework_extend') {
-        note = 'ได้รับสิทธิ์คืนมือถือ 22:45 น.';
+        note = `ได้รับสิทธิ์คืนมือถือ 22:45 น.${methodSuffix}`;
       } else if (targetAction.id === 'deposit_charge') {
-        note = 'ฝากคืน / ฝากชาร์จแบต';
+        note = `ฝากคืน / ฝากชาร์จแบต${methodSuffix}`;
       } else if (method === 'camera') {
         note = 'ยืนยันด้วยภาพถ่ายกล้อง';
       } else if (method === 'no_pin') {
@@ -671,9 +779,13 @@ export default function App() {
 
       const fineText =
         fineAmount > 0
-          ? ` (สาย ${lateMinutes} นาที · ค่าปรับ ${fineAmount} บ.)`
+          ? ` (เกินเวลา / ย้อนหลัง · สาย ${lateMinutes} นาที · ค่าปรับ ${fineAmount} บ.)`
           : deductFreeDay
-          ? ` (สาย ${lateMinutes} นาที · หักวันฟรีเดย์ · ไม่หักเงิน)`
+          ? ` (เกินเวลา / ย้อนหลัง · สาย ${lateMinutes} นาที · หักวันฟรีเดย์ · ไม่หักเงิน)`
+          : timing.hasRuleWindow
+          ? timing.isLateGrace
+            ? ` (สถานะ: เกินเวลา / ย้อนหลัง · หลัง ${targetAction.ruleEndTime} น.)`
+            : ' (สถานะ: ตรงเวลา)'
           : '';
       setToastMessage(
         `${member.nickname} บันทึก "${targetAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
@@ -716,6 +828,12 @@ export default function App() {
 
   const handleSelectMemberForAction = useCallback(
     (action: ActionDefinition, member: Member, preferredMethod: 'pin' | 'camera') => {
+      if (action.isLockedOutsideWindow) {
+        setToastMessage(
+          `ปุ่ม "${action.shortLabel}" ล็อกอยู่นอกเวลา (เวลากติกา ${action.ruleWindowLabel || action.timeWindowLabel})`
+        );
+        return;
+      }
       const verificationMode = state.permissions[action.id]?.verificationMode ?? 'pin';
       if (verificationMode === 'no_pin') {
         void handleConfirmCheckIn(member, false, { method: 'no_pin' }, action);
@@ -760,6 +878,8 @@ export default function App() {
         prev.settings.cameraFrameStyle === nextSettings.cameraFrameStyle &&
         prev.settings.festivalThemeOverride === nextSettings.festivalThemeOverride &&
         prev.settings.caregiverWeekendSchoolDay === nextSettings.caregiverWeekendSchoolDay &&
+        (prev.settings.caregiverAttendanceEnabled !== false) ===
+          (nextSettings.caregiverAttendanceEnabled !== false) &&
         prev.settings.caregiverRequirePin === nextSettings.caregiverRequirePin &&
         Boolean(prev.settings.caregiverRequireCamera) === Boolean(nextSettings.caregiverRequireCamera) &&
         prev.settings.caregiverEarlyUnlockDateKey === nextSettings.caregiverEarlyUnlockDateKey &&
@@ -777,6 +897,29 @@ export default function App() {
       };
     });
   }, []);
+
+  const handleSelectScheduleMode = useCallback(
+    (mode: ActiveScheduleMode) => {
+      handleUpdateSettings((prev) => ({
+        ...prev,
+        dayMode: mode === 'school' ? 'school' : 'holiday',
+        holidaySubMode:
+          mode === 'weekend'
+            ? 'last_night'
+            : prev.holidaySubMode === 'last_night'
+            ? 'with_caretaker'
+            : prev.holidaySubMode,
+      }));
+      setToastMessage(
+        mode === 'weekend'
+          ? 'สลับเป็นโหมด "วันหยุดสุดสัปดาห์" เรียบร้อยแล้ว'
+          : mode === 'holiday'
+          ? 'สลับเป็นโหมด "วันหยุด" เรียบร้อยแล้ว'
+          : 'สลับเป็นโหมด "วันไปโรงเรียน" เรียบร้อยแล้ว'
+      );
+    },
+    [handleUpdateSettings]
+  );
 
   const handleUpdatePermission = useCallback((actionId: ActionId, next: ActionPermission) => {
     setState((prev) => ({
@@ -2720,6 +2863,225 @@ export default function App() {
     setToastMessage('ลบสรุปเวลายึดค่าเรียบร้อยแล้ว');
   }, []);
 
+  // --- Driving OT & Holiday Star Jar Handlers (พี่กิ๊ก, พี่กุ๊ก, พี่เหว่า ONLY) ---
+  const handleStartDrivingOt = useCallback(
+    (payload: { driverId: DrivingOtDriverId; destination: string; note?: string }) => {
+      const effectiveNowMs = getEffectiveTimestampMs(clock);
+      const driver = getDrivingOtDriver(payload.driverId);
+      const logId = `drvot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newLog: DrivingOtLog = {
+        id: logId,
+        driverId: payload.driverId,
+        driverName: driver.nickname,
+        destination: payload.destination.trim() || 'ขับรถปฏิบัติภารกิจ',
+        note: payload.note?.trim() || undefined,
+        dateKey: clock.dateKey,
+        startTime: clock.timeString,
+        startMs: effectiveNowMs,
+        status: 'driving',
+        createdAtIso: new Date(Date.now() + internetTimeOffsetMs).toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        drivingOtLogs: [newLog, ...prev.drivingOtLogs],
+      }));
+      void saveDrivingOtLogToCloud(newLog);
+      setToastMessage(
+        `เริ่มขับรถ OT: ${driver.nickname} (${newLog.destination}) เวลา ${clock.timeString} น.`
+      );
+    },
+    [clock, internetTimeOffsetMs]
+  );
+
+  const handleArriveHomeDrivingOt = useCallback(
+    (logId: string, note?: string) => {
+      const target = state.drivingOtLogs.find((l) => l.id === logId);
+      if (!target || target.status !== 'driving') return;
+      const effectiveNowMs = getEffectiveTimestampMs(clock);
+      const elapsedMs = Math.max(0, effectiveNowMs - target.startMs);
+      const durationMinutes =
+        elapsedMs === 0 ? 0 : Math.max(1, Math.round(elapsedMs / 60000));
+      const hoursNet = roundHoursDecimal(durationMinutes);
+      const mergedNote =
+        note && note.trim()
+          ? target.note
+            ? `${target.note} · ${note.trim()}`
+            : note.trim()
+          : target.note;
+
+      setState((prev) => ({
+        ...prev,
+        drivingOtLogs: prev.drivingOtLogs.map((l) =>
+          l.id === logId
+            ? {
+                ...l,
+                status: 'pending',
+                endTime: clock.timeString,
+                endMs: effectiveNowMs,
+                durationMinutes,
+                hoursNet,
+                note: mergedNote,
+              }
+            : l
+        ),
+      }));
+
+      void completeDrivingOtLogInCloud(logId, {
+        endTime: clock.timeString,
+        endMs: effectiveNowMs,
+        durationMinutes,
+        hoursNet,
+        note: mergedNote,
+      });
+
+      setToastMessage(
+        `${target.driverName} ถึงบ้านแล้ว (${hoursNet} ชม.) · ส่งรายการให้พี่เหว่าอนุมัติแล้วค่ะ`
+      );
+    },
+    [state.drivingOtLogs, clock]
+  );
+
+  const handleReviewDrivingOtLog = useCallback(
+    (logId: string, status: 'approved' | 'rejected', reviewNote?: string) => {
+      const target = state.drivingOtLogs.find((l) => l.id === logId);
+      if (!target) return;
+      const reviewedBy =
+        adminAccountRole === 'creator' ? 'ผู้สร้าง' : 'พี่เหว่า (ผู้จัดการ)';
+      const reviewedAtIso = new Date(Date.now() + internetTimeOffsetMs).toISOString();
+
+      setState((prev) => ({
+        ...prev,
+        drivingOtLogs: prev.drivingOtLogs.map((l) =>
+          l.id === logId
+            ? {
+                ...l,
+                status,
+                reviewedBy,
+                reviewedAtIso,
+                reviewNote: reviewNote?.trim() || l.reviewNote,
+              }
+            : l
+        ),
+      }));
+
+      void reviewDrivingOtLogInCloud(logId, {
+        status,
+        reviewedBy,
+        reviewedAtIso,
+        reviewNote,
+      });
+
+      setToastMessage(
+        status === 'approved'
+          ? `อนุมัติ OT ขับรถของ ${target.driverName} (+${target.hoursNet ?? roundHoursDecimal(target.durationMinutes ?? 0)} ชม.) ลงกระปุกแล้ว`
+          : `ไม่อนุมัติรายการ OT ขับรถของ ${target.driverName}`
+      );
+    },
+    [state.drivingOtLogs, adminAccountRole, internetTimeOffsetMs]
+  );
+
+  const handleDeleteDrivingOtLog = useCallback((logId: string) => {
+    setState((prev) => ({
+      ...prev,
+      drivingOtLogs: prev.drivingOtLogs.filter((l) => l.id !== logId),
+    }));
+    void deleteDrivingOtLogFromCloud(logId);
+    setToastMessage('ลบรายการ OT ขับรถเรียบร้อยแล้ว');
+  }, []);
+
+  const handleRequestDrivingOtRedemption = useCallback(
+    (payload: {
+      driverId: DrivingOtDriverId;
+      leaveDate: string;
+      daysRequested: number;
+      reason?: string;
+    }) => {
+      const summary = computeDriverOtSummary(
+        payload.driverId,
+        state.drivingOtLogs,
+        state.drivingOtRedemptions
+      );
+      const safeDays = Math.max(1, Math.round(payload.daysRequested || 1));
+      const hoursDeducted = safeDays * DRIVING_OT_HOURS_PER_DAY;
+      if (hoursDeducted * 60 > summary.availableToRequestMinutes) {
+        setToastMessage('ชั่วโมงสะสมที่อนุมัติแล้วไม่เพียงพอสำหรับการแลกวันหยุด');
+        return;
+      }
+
+      const driver = getDrivingOtDriver(payload.driverId);
+      const reqId = `drvred-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newRedemption: DrivingOtRedemption = {
+        id: reqId,
+        driverId: payload.driverId,
+        driverName: driver.nickname,
+        leaveDate: payload.leaveDate,
+        daysRequested: safeDays,
+        hoursDeducted,
+        reason: payload.reason?.trim() || undefined,
+        status: 'pending',
+        createdAtIso: new Date(Date.now() + internetTimeOffsetMs).toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        drivingOtRedemptions: [newRedemption, ...prev.drivingOtRedemptions],
+      }));
+      void saveDrivingOtRedemptionToCloud(newRedemption);
+      setToastMessage(
+        `${driver.nickname} ส่งคำขอแลกวันหยุด (${safeDays} วัน · ${hoursDeducted} ชม.) ให้พี่เหว่าอนุมัติแล้ว`
+      );
+    },
+    [state.drivingOtLogs, state.drivingOtRedemptions, internetTimeOffsetMs]
+  );
+
+  const handleReviewDrivingOtRedemption = useCallback(
+    (redemptionId: string, status: 'approved' | 'rejected', reviewNote?: string) => {
+      const target = state.drivingOtRedemptions.find((r) => r.id === redemptionId);
+      if (!target) return;
+      const reviewedBy =
+        adminAccountRole === 'creator' ? 'ผู้สร้าง' : 'พี่เหว่า (ผู้จัดการ)';
+      const reviewedAtIso = new Date(Date.now() + internetTimeOffsetMs).toISOString();
+
+      setState((prev) => ({
+        ...prev,
+        drivingOtRedemptions: prev.drivingOtRedemptions.map((r) =>
+          r.id === redemptionId
+            ? {
+                ...r,
+                status,
+                reviewedBy,
+                reviewedAtIso,
+                reviewNote: reviewNote?.trim() || r.reviewNote,
+              }
+            : r
+        ),
+      }));
+
+      void reviewDrivingOtRedemptionInCloud(redemptionId, {
+        status,
+        reviewedBy,
+        reviewedAtIso,
+        reviewNote,
+      });
+
+      setToastMessage(
+        status === 'approved'
+          ? `อนุมัติแลกวันหยุดของ ${target.driverName} (${target.daysRequested} วัน) และหัก ${target.hoursDeducted} ชม. จากกระปุกแล้ว`
+          : `ไม่อนุมัติคำขอแลกวันหยุดของ ${target.driverName}`
+      );
+    },
+    [state.drivingOtRedemptions, adminAccountRole, internetTimeOffsetMs]
+  );
+
+  const handleDeleteDrivingOtRedemption = useCallback((redemptionId: string) => {
+    setState((prev) => ({
+      ...prev,
+      drivingOtRedemptions: prev.drivingOtRedemptions.filter((r) => r.id !== redemptionId),
+    }));
+    void deleteDrivingOtRedemptionFromCloud(redemptionId);
+    setToastMessage('ลบรายการขอแลกวันหยุดเรียบร้อยแล้ว');
+  }, []);
+
   const appContent = (
     <>
       {isAdminView ? (
@@ -2794,6 +3156,15 @@ export default function App() {
           onLockOffHoursSummary={(payload) => void handleLockOffHoursDailySummary(payload)}
           onDeleteOffHoursSummary={handleDeleteOffHoursDailySummary}
           onOpenOffHours={() => setOffHoursOpen(true)}
+          drivingOtLogs={state.drivingOtLogs}
+          drivingOtRedemptions={state.drivingOtRedemptions}
+          onStartDrivingOt={handleStartDrivingOt}
+          onArriveHomeDrivingOt={handleArriveHomeDrivingOt}
+          onReviewDrivingOtLog={handleReviewDrivingOtLog}
+          onDeleteDrivingOtLog={handleDeleteDrivingOtLog}
+          onRequestDrivingOtRedemption={handleRequestDrivingOtRedemption}
+          onReviewDrivingOtRedemption={handleReviewDrivingOtRedemption}
+          onDeleteDrivingOtRedemption={handleDeleteDrivingOtRedemption}
         />
       ) : (
         /* Kids Main Screen (Landing shows only 1 centered sitting bear; Tap tummy 1x = unified panel with mini bear + clock + next activity + actions) */
@@ -2856,6 +3227,7 @@ export default function App() {
                 onTummyClick={() => setIsBearExpanded((prev) => !prev)}
                 onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
                 onOpenFestivalPicker={() => setFestivalModalOpen(true)}
+                onOpenDrivingOt={() => setDrivingOtModalOpen(true)}
                 onOpenQuickQa={() => setQuickQaOpen(true)}
                 onOpenUsageGuide={() => setUsageGuideOpen(true)}
                 onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -2894,6 +3266,7 @@ export default function App() {
                         onTummyClick={() => setIsBearExpanded((prev) => !prev)}
                         onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
                         onOpenFestivalPicker={() => setFestivalModalOpen(true)}
+                        onOpenDrivingOt={() => setDrivingOtModalOpen(true)}
                         onOpenQuickQa={() => setQuickQaOpen(true)}
                         onOpenUsageGuide={() => setUsageGuideOpen(true)}
                         onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -2914,13 +3287,22 @@ export default function App() {
                     schoolJuniorCutoff={state.settings.schoolJuniorCutoff}
                     schoolSeniorCutoff={state.settings.schoolSeniorCutoff}
                     onSelectAction={(action) => {
+                      if (action.isLockedOutsideWindow) {
+                        setToastMessage(
+                          `ปุ่ม "${action.shortLabel}" ล็อกอยู่นอกเวลา (เวลากติกา ${action.ruleWindowLabel || action.timeWindowLabel})`
+                        );
+                        return;
+                      }
                       setPreselectedCheckIn(null);
                       setSelectedAction(action);
                     }}
                     onSelectMemberForAction={handleSelectMemberForAction}
                     onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
                     onOpenKidExtras={() => setKidExtrasOpen(true)}
-                    onOpenFestivalPicker={() => setFestivalModalOpen(true)}
+                    onOpenActionSettings={() => setActionSettingsOpen(true)}
+                    onSelectScheduleMode={handleSelectScheduleMode}
+                    onAddCaregiverLeave={handleAddCaregiverLeave}
+                    onUpdateCaregiverLeave={handleUpdateCaregiverLeave}
                   />
                 </motion.div>
               )}
@@ -2971,6 +3353,15 @@ export default function App() {
               setCaregiverModalOpen(false);
               setOffHoursOpen(true);
             }}
+            drivingOtLogs={state.drivingOtLogs}
+            drivingOtRedemptions={state.drivingOtRedemptions}
+            onStartDrivingOt={handleStartDrivingOt}
+            onArriveHomeDrivingOt={handleArriveHomeDrivingOt}
+            onReviewDrivingOtLog={handleReviewDrivingOtLog}
+            onDeleteDrivingOtLog={handleDeleteDrivingOtLog}
+            onRequestDrivingOtRedemption={handleRequestDrivingOtRedemption}
+            onReviewDrivingOtRedemption={handleReviewDrivingOtRedemption}
+            onDeleteDrivingOtRedemption={handleDeleteDrivingOtRedemption}
           />
 
           {/* Step-by-Step Name Picker + 4-Digit PIN or Camera Verification Modal */}
@@ -3011,6 +3402,24 @@ export default function App() {
             onUpdatePermission={handleUpdatePermission}
             onUpdateCustomAction={handleUpdateCustomAction}
             onDeleteCustomAction={handleDeleteCustomAction}
+          />
+
+          {/* Gear Shortcut Modal: All Command Button Settings (School-Day vs Holiday Modes) */}
+          <ActionSettingsModal
+            open={actionSettingsOpen}
+            members={state.members}
+            caregivers={state.caregivers}
+            permissions={state.permissions}
+            customActions={state.customActions}
+            settings={state.settings}
+            isHolidayMode={isEffectiveHolidayMode(clock, state.settings)}
+            activeOffHoursCount={activeOffHoursCount}
+            onClose={() => setActionSettingsOpen(false)}
+            onUpdatePermission={handleUpdatePermission}
+            onAddCustomAction={handleAddCustomAction}
+            onUpdateCustomAction={handleUpdateCustomAction}
+            onDeleteCustomAction={handleDeleteCustomAction}
+            onOpenOffHours={() => setOffHoursOpen(true)}
           />
 
           {/* Kid Self-Service Change PIN Modal */}
@@ -3167,6 +3576,24 @@ export default function App() {
         onCreateOtp={handleCreateOffHoursOtp}
         onConsumeOtp={handleConsumeOffHoursOtp}
         onDeleteOtp={handleDeleteOffHoursOtp}
+      />
+
+      {/* Bear Right-Ear Driving OT Modal (PIN-gated strictly for พี่กิ๊ก, พี่กุ๊ก, พี่เหว่า) */}
+      <DrivingOtModal
+        open={drivingOtModalOpen}
+        caregivers={state.caregivers}
+        settings={state.settings}
+        clock={clock}
+        drivingOtLogs={state.drivingOtLogs}
+        drivingOtRedemptions={state.drivingOtRedemptions}
+        onClose={() => setDrivingOtModalOpen(false)}
+        onStartDrivingOt={handleStartDrivingOt}
+        onArriveHomeDrivingOt={handleArriveHomeDrivingOt}
+        onReviewDrivingOtLog={handleReviewDrivingOtLog}
+        onDeleteDrivingOtLog={handleDeleteDrivingOtLog}
+        onRequestDrivingOtRedemption={handleRequestDrivingOtRedemption}
+        onReviewDrivingOtRedemption={handleReviewDrivingOtRedemption}
+        onDeleteDrivingOtRedemption={handleDeleteDrivingOtRedemption}
       />
 
       {/* Mandatory Explicit Confirmation Modal for all Google Sheets Create / Write actions */}

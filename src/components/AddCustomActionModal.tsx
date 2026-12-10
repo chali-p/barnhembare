@@ -4,7 +4,6 @@ import { isAdminOrCreatorPin, TEAM_META } from '../data/initialData';
 import {
   ActionPenaltyType,
   ActionPermission,
-  ActionScheduleDayKey,
   Caregiver,
   CustomAction,
   CustomActionScheduleType,
@@ -12,8 +11,6 @@ import {
   PhoneStatus,
   TeamId,
 } from '../types/routine';
-import { getCustomActionDefaultScheduleDays } from '../utils/scheduleEngine';
-import { ActionDaySelector } from './ActionDaySelector';
 import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
@@ -23,6 +20,7 @@ interface AddCustomActionModalProps {
   caregivers?: Caregiver[];
   adminPin: string;
   skipPinCheck?: boolean;
+  defaultZone?: 'school' | 'holiday';
   onClose: () => void;
   onCreateAction: (
     action: Omit<CustomAction, 'id'>,
@@ -39,6 +37,7 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
   caregivers = [],
   adminPin,
   skipPinCheck = false,
+  defaultZone = 'school',
   onClose,
   onCreateAction,
 }) => {
@@ -51,8 +50,9 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
   const [emoji, setEmoji] = useState('🧹');
   const [label, setLabel] = useState('');
   const [description, setDescription] = useState('');
-  const [scheduleType, setScheduleType] = useState<CustomActionScheduleType>('always');
-  const [scheduleDays, setScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(undefined);
+  const [showOnSchool, setShowOnSchool] = useState(defaultZone === 'school');
+  const [showOnHoliday, setShowOnHoliday] = useState(defaultZone === 'holiday');
+  const [always24h, setAlways24h] = useState(false);
   const [startTime, setStartTime] = useState('17:00');
   const [endTime, setEndTime] = useState('18:30');
   const [phoneEffect, setPhoneEffect] = useState<'none' | PhoneStatus>('none');
@@ -68,6 +68,14 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
   const [allowedMemberIds, setAllowedMemberIds] = useState<string[]>(() => members.map((m) => m.id));
   const [formError, setFormError] = useState('');
 
+  const scheduleType: CustomActionScheduleType = always24h
+    ? 'always'
+    : showOnSchool && showOnHoliday
+    ? 'everyday'
+    : showOnHoliday
+    ? 'weekends_holidays'
+    : 'school_weekdays';
+
   useEffect(() => {
     if (open) {
       setUnlocked(skipPinCheck);
@@ -76,8 +84,9 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
       setEmoji('🧹');
       setLabel('');
       setDescription('');
-      setScheduleType('always');
-      setScheduleDays(undefined);
+      setShowOnSchool(defaultZone !== 'holiday');
+      setShowOnHoliday(defaultZone === 'holiday');
+      setAlways24h(false);
       setStartTime('17:00');
       setEndTime('18:30');
       setPhoneEffect('none');
@@ -91,7 +100,7 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
       setAllowedMemberIds(members.map((m) => m.id));
       setFormError('');
     }
-  }, [open, skipPinCheck, members]);
+  }, [open, skipPinCheck, defaultZone, members]);
 
   useEffect(() => {
     if (!open || unlocked || pin.length !== 4) return;
@@ -136,7 +145,6 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
         emoji,
         description: description.trim() || 'เช็คอินทำกิจวัตรตามที่พี่เลี้ยงกำหนด',
         scheduleType,
-        scheduleDays,
         startTime,
         endTime,
         phoneEffect,
@@ -145,11 +153,13 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
         fineStartTime: penaltyType !== 'none' ? fineStartTime : undefined,
         finePerMinute: penaltyType === 'money' ? finePerMinute : undefined,
         fineCap: penaltyType === 'money' ? fineCap : undefined,
+        enabled: true,
       },
       {
         mode: permMode,
         allowedTeams,
         allowedMemberIds,
+        enabled: true,
       }
     );
     onClose();
@@ -273,36 +283,81 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
                 </div>
               </div>
 
-              {/* Schedule Type & Time Range */}
+              {/* Schedule Mode: ONLY วันไปโรงเรียน / วันหยุด + Optional 24h */}
               <div className="space-y-3 pt-2 border-t border-[#FCE7F3]">
                 <label className="block text-xs font-semibold text-[#7C4D33]">
-                  ช่วงเวลาที่แสดงปุ่มคำสั่ง
+                  เลือกโหมดวันที่ใช้ปุ่มคำสั่งนี้ (เลือกอย่างใดอย่างหนึ่ง หรือทั้งคู่)
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: 'always', title: 'แสดงตลอดเวลา (24 ชม.)' },
-                      { id: 'everyday', title: 'แสดงทุกวัน (ตามเวลา)' },
-                      { id: 'school_weekdays', title: 'เฉพาะวันไปโรงเรียน' },
-                      { id: 'weekends_holidays', title: 'เฉพาะวันหยุด/เสาร์-อาทิตย์' },
-                    ] as { id: CustomActionScheduleType; title: string }[]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setScheduleType(opt.id)}
-                      className={`min-h-[42px] px-3 py-2 rounded-2xl border-2 text-xs font-display font-semibold transition-colors cursor-pointer ${
-                        scheduleType === opt.id
-                          ? 'bg-[#FDF2F8] border-[#F472B6] text-[#9D174D]'
-                          : 'bg-white border-[#FCE7F3] text-[#4A2511] hover:bg-[#FFFBEB]'
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showOnSchool && !showOnHoliday && !always24h) return;
+                      setAlways24h(false);
+                      setShowOnSchool((v) => !v);
+                    }}
+                    className={`min-h-[46px] px-3 py-2 rounded-2xl border-2 text-xs @tablet:text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      showOnSchool && !always24h
+                        ? 'bg-[#ECFDF5] border-[#059669] text-[#065F46]'
+                        : 'bg-white border-[#FCE7F3] text-[#7C4D33] hover:bg-[#ECFDF5]/40'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center border ${
+                        showOnSchool && !always24h
+                          ? 'bg-[#059669] border-[#059669] text-white'
+                          : 'bg-white border-[#CBD5E1]'
                       }`}
                     >
-                      {opt.title}
-                    </button>
-                  ))}
+                      {showOnSchool && !always24h && <Check className="w-3 h-3" />}
+                    </span>
+                    <span>🏫 วันไปโรงเรียน</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (showOnHoliday && !showOnSchool && !always24h) return;
+                      setAlways24h(false);
+                      setShowOnHoliday((v) => !v);
+                    }}
+                    className={`min-h-[46px] px-3 py-2 rounded-2xl border-2 text-xs @tablet:text-sm font-display font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      showOnHoliday && !always24h
+                        ? 'bg-[#FFF7ED] border-[#EA580C] text-[#9A3412]'
+                        : 'bg-white border-[#FCE7F3] text-[#7C4D33] hover:bg-[#FFF7ED]/40'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center border ${
+                        showOnHoliday && !always24h
+                          ? 'bg-[#EA580C] border-[#EA580C] text-white'
+                          : 'bg-white border-[#CBD5E1]'
+                      }`}
+                    >
+                      {showOnHoliday && !always24h && <Check className="w-3 h-3" />}
+                    </span>
+                    <span>🏖️ วันหยุด</span>
+                  </button>
                 </div>
 
-                {scheduleType !== 'always' && (
+                <label className="inline-flex items-center gap-2 text-xs text-[#7C4D33] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={always24h}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setAlways24h(next);
+                      if (next) {
+                        setShowOnSchool(true);
+                        setShowOnHoliday(true);
+                      }
+                    }}
+                    className="w-4 h-4 accent-[#DB2777] rounded cursor-pointer"
+                  />
+                  <span>แสดงตลอด 24 ชม. (ไม่ต้องกำหนดเวลาปิดปุ่ม)</span>
+                </label>
+
+                {!always24h && (
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs text-[#7C4D33] mb-1">เริ่มเวลา</label>
@@ -324,13 +379,6 @@ export const AddCustomActionModal: React.FC<AddCustomActionModalProps> = ({
                     </div>
                   </div>
                 )}
-
-                <ActionDaySelector
-                  value={scheduleDays}
-                  defaultDays={getCustomActionDefaultScheduleDays(scheduleType)}
-                  defaultHint="ตามช่วงเวลาที่เลือก"
-                  onChange={setScheduleDays}
-                />
 
                 <ActionFineSelector
                   enabled={fineEnabled}

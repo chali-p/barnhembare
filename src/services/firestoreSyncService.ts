@@ -28,6 +28,11 @@ import {
   CaregiverUrgentPeriod,
   CheckInLog,
   CustomAction,
+  DrivingOtDriverId,
+  DrivingOtLog,
+  DrivingOtLogStatus,
+  DrivingOtRedemption,
+  DrivingOtRedemptionStatus,
   FestivalThemeOverride,
   KidExtraCategory,
   KidExtraRecord,
@@ -91,7 +96,7 @@ function subDocRef(sub: string, docId: string) {
 export async function saveHouseConfigToCloud(settings: AppSettings): Promise<void> {
   const path = `households/${HOUSEHOLD_ID}`;
   const payload: Record<string, unknown> = {
-    dayMode: ['auto', 'normal', 'holiday'].includes(settings.dayMode) ? settings.dayMode : 'auto',
+    dayMode: ['auto', 'normal', 'holiday', 'school'].includes(settings.dayMode) ? settings.dayMode : 'auto',
     holidaySubMode: ['with_caretaker', 'no_caretaker', 'last_night'].includes(
       settings.holidaySubMode
     )
@@ -122,6 +127,7 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
       ? settings.festivalThemeOverride
       : 'auto',
     caregiverWeekendSchoolDay: false,
+    caregiverAttendanceEnabled: settings.caregiverAttendanceEnabled !== false,
     caregiverRequirePin: Boolean(settings.caregiverRequirePin),
     caregiverRequireCamera: Boolean(settings.caregiverRequireCamera),
     caregiverEarlyUnlockDateKey: clip(settings.caregiverEarlyUnlockDateKey, 10),
@@ -606,6 +612,9 @@ export async function savePermissionToCloud(perm: ActionPermission): Promise<voi
   if (typeof perm.customFineCap === 'number' && Number.isFinite(perm.customFineCap)) {
     payload.customFineCap = Math.min(5000, Math.max(0, Math.round(perm.customFineCap)));
   }
+  if (typeof perm.enabled === 'boolean') {
+    payload.enabled = perm.enabled;
+  }
 
   try {
     await setDoc(subDocRef('permissions', safeId), payload);
@@ -652,6 +661,9 @@ export async function saveCustomActionToCloud(action: CustomAction): Promise<voi
   }
   if (typeof action.fineCap === 'number' && Number.isFinite(action.fineCap)) {
     payload.fineCap = Math.min(5000, Math.max(0, Math.round(action.fineCap)));
+  }
+  if (typeof action.enabled === 'boolean') {
+    payload.enabled = action.enabled;
   }
 
   try {
@@ -1081,6 +1093,168 @@ export async function deleteOffHoursDailySummaryFromCloud(summaryId: string): Pr
   }
 }
 
+export async function saveDrivingOtLogToCloud(log: DrivingOtLog): Promise<void> {
+  const safeId = sanitizeId(log.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtLogs/${safeId}`;
+  const driverId: DrivingOtDriverId = log.driverId === 'cg-kuk' ? 'cg-kuk' : 'cg-kik';
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    driverId,
+    driverName: clip(log.driverName, 40, driverId === 'cg-kuk' ? 'พี่กุ๊ก' : 'พี่กิ๊ก') || 'พี่กิ๊ก',
+    destination: clip(log.destination, 160, 'ขับรถปฏิบัติภารกิจ') || 'ขับรถปฏิบัติภารกิจ',
+    dateKey: sanitizeDateKey(log.dateKey),
+    startTime: sanitizeTimeHHMM(log.startTime, '08:00'),
+    startMs: Math.max(1, Number(log.startMs) || Date.now()),
+    status: 'driving',
+    createdAtIso: clip(log.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (log.note && log.note.trim()) {
+    payload.note = clip(log.note, 240);
+  }
+  try {
+    await setDoc(subDocRef('drivingOtLogs', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function completeDrivingOtLogInCloud(
+  logId: string,
+  patch: {
+    endTime: string;
+    endMs: number;
+    durationMinutes: number;
+    hoursNet: number;
+    note?: string;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtLogs/${safeId}`;
+  const payload: Record<string, unknown> = {
+    status: 'pending',
+    endTime: sanitizeTimeHHMM(patch.endTime, '17:00'),
+    endMs: Math.max(0, Number(patch.endMs) || Date.now()),
+    durationMinutes: Math.min(2880, Math.max(0, Math.round(patch.durationMinutes))),
+    hoursNet: Math.min(48, Math.max(0, Number(patch.hoursNet) || 0)),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.note !== undefined && patch.note.trim()) {
+    payload.note = clip(patch.note, 240);
+  }
+  try {
+    await updateDoc(subDocRef('drivingOtLogs', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function reviewDrivingOtLogInCloud(
+  logId: string,
+  patch: {
+    status: 'approved' | 'rejected';
+    reviewedBy: string;
+    reviewedAtIso: string;
+    reviewNote?: string;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtLogs/${safeId}`;
+  const payload: Record<string, unknown> = {
+    status: patch.status,
+    reviewedBy: clip(patch.reviewedBy, 60, 'พี่เหว่า (ผู้จัดการ)'),
+    reviewedAtIso: clip(patch.reviewedAtIso, 40, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.reviewNote && patch.reviewNote.trim()) {
+    payload.reviewNote = clip(patch.reviewNote, 200);
+  }
+  try {
+    await updateDoc(subDocRef('drivingOtLogs', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteDrivingOtLogFromCloud(logId: string): Promise<void> {
+  const safeId = sanitizeId(logId, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtLogs/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('drivingOtLogs', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
+export async function saveDrivingOtRedemptionToCloud(
+  redemption: DrivingOtRedemption
+): Promise<void> {
+  const safeId = sanitizeId(redemption.id, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtRedemptions/${safeId}`;
+  const driverId: DrivingOtDriverId = redemption.driverId === 'cg-kuk' ? 'cg-kuk' : 'cg-kik';
+  const daysRequested = Math.min(30, Math.max(1, Math.round(redemption.daysRequested || 1)));
+  const hoursDeducted = Math.min(240, Math.max(8, Math.round(redemption.hoursDeducted || daysRequested * 8)));
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    driverId,
+    driverName: clip(redemption.driverName, 40, driverId === 'cg-kuk' ? 'พี่กุ๊ก' : 'พี่กิ๊ก') || 'พี่กิ๊ก',
+    leaveDate: sanitizeDateKey(redemption.leaveDate),
+    daysRequested,
+    hoursDeducted,
+    status: 'pending',
+    createdAtIso:
+      clip(redemption.createdAtIso, 40, new Date().toISOString()) || new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (redemption.reason && redemption.reason.trim()) {
+    payload.reason = clip(redemption.reason, 240);
+  }
+  try {
+    await setDoc(subDocRef('drivingOtRedemptions', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path, { rethrow: false });
+  }
+}
+
+export async function reviewDrivingOtRedemptionInCloud(
+  redemptionId: string,
+  patch: {
+    status: 'approved' | 'rejected';
+    reviewedBy: string;
+    reviewedAtIso: string;
+    reviewNote?: string;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(redemptionId, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtRedemptions/${safeId}`;
+  const payload: Record<string, unknown> = {
+    status: patch.status,
+    reviewedBy: clip(patch.reviewedBy, 60, 'พี่เหว่า (ผู้จัดการ)'),
+    reviewedAtIso: clip(patch.reviewedAtIso, 40, new Date().toISOString()),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.reviewNote && patch.reviewNote.trim()) {
+    payload.reviewNote = clip(patch.reviewNote, 200);
+  }
+  try {
+    await updateDoc(subDocRef('drivingOtRedemptions', safeId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path, { rethrow: false });
+  }
+}
+
+export async function deleteDrivingOtRedemptionFromCloud(redemptionId: string): Promise<void> {
+  const safeId = sanitizeId(redemptionId, 80);
+  const path = `households/${HOUSEHOLD_ID}/drivingOtRedemptions/${safeId}`;
+  try {
+    await deleteDoc(subDocRef('drivingOtRedemptions', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path, { rethrow: false });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Real-Time Multi-Device Subscriptions (bounded, zero write-back inside callbacks)
 // ---------------------------------------------------------------------------
@@ -1096,6 +1270,8 @@ export interface HouseholdRealtimeHandlers {
   onOffHoursLogs?: (logs: OffHoursLog[]) => void;
   onOffHoursOtps?: (otps: OffHoursOtp[]) => void;
   onOffHoursSummaries?: (summaries: OffHoursDailySummary[]) => void;
+  onDrivingOtLogs?: (logs: DrivingOtLog[]) => void;
+  onDrivingOtRedemptions?: (redemptions: DrivingOtRedemption[]) => void;
   onPermissions: (permissions: Record<string, ActionPermission>) => void;
   onCustomActions: (actions: CustomAction[]) => void;
   onSyncStatus?: (connected: boolean) => void;
@@ -1113,7 +1289,12 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
         if (!snap.exists()) return;
         const d = snap.data();
         const patch: Partial<AppSettings> = {};
-        if (d.dayMode === 'auto' || d.dayMode === 'normal' || d.dayMode === 'holiday') {
+        if (
+          d.dayMode === 'auto' ||
+          d.dayMode === 'normal' ||
+          d.dayMode === 'holiday' ||
+          d.dayMode === 'school'
+        ) {
           patch.dayMode = d.dayMode;
         }
         if (
@@ -1166,6 +1347,9 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
         }
         if (typeof d.caregiverWeekendSchoolDay === 'boolean') {
           patch.caregiverWeekendSchoolDay = false;
+        }
+        if (typeof d.caregiverAttendanceEnabled === 'boolean') {
+          patch.caregiverAttendanceEnabled = d.caregiverAttendanceEnabled;
         }
         if (typeof d.caregiverRequirePin === 'boolean') {
           patch.caregiverRequirePin = d.caregiverRequirePin;
@@ -1425,6 +1609,7 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
               typeof v.customFineCap === 'number' && Number.isFinite(v.customFineCap)
                 ? v.customFineCap
                 : undefined,
+            enabled: typeof v.enabled === 'boolean' ? v.enabled : undefined,
           };
         });
         handlers.onPermissions(map);
@@ -1475,6 +1660,7 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
                 : undefined,
             fineCap:
               typeof v.fineCap === 'number' && Number.isFinite(v.fineCap) ? v.fineCap : undefined,
+            enabled: typeof v.enabled === 'boolean' ? v.enabled : undefined,
           };
         });
         handlers.onCustomActions(actions);
@@ -1743,6 +1929,97 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
             err,
             OperationType.LIST,
             `households/${HOUSEHOLD_ID}/offHoursSummaries`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
+
+  // 13. Driving OT Logs (cg-kik & cg-kuk)
+  if (handlers.onDrivingOtLogs) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('drivingOtLogs'), orderBy('startMs', 'desc'), limit(200)),
+        (snap) => {
+          const logs: DrivingOtLog[] = snap.docs.map((d) => {
+            const v = d.data();
+            const driverId: DrivingOtDriverId = v.driverId === 'cg-kuk' ? 'cg-kuk' : 'cg-kik';
+            const status: DrivingOtLogStatus =
+              v.status === 'driving' ||
+              v.status === 'pending' ||
+              v.status === 'approved' ||
+              v.status === 'rejected'
+                ? v.status
+                : 'pending';
+            return {
+              id: String(v.id ?? d.id),
+              driverId,
+              driverName: String(v.driverName ?? (driverId === 'cg-kuk' ? 'พี่กุ๊ก' : 'พี่กิ๊ก')),
+              destination: String(v.destination ?? ''),
+              note: typeof v.note === 'string' ? v.note : undefined,
+              dateKey: String(v.dateKey ?? ''),
+              startTime: String(v.startTime ?? '00:00'),
+              startMs: Number(v.startMs ?? 0),
+              endTime: typeof v.endTime === 'string' ? v.endTime : undefined,
+              endMs: typeof v.endMs === 'number' ? v.endMs : undefined,
+              durationMinutes:
+                typeof v.durationMinutes === 'number' ? v.durationMinutes : undefined,
+              hoursNet: typeof v.hoursNet === 'number' ? v.hoursNet : undefined,
+              status,
+              reviewedBy: typeof v.reviewedBy === 'string' ? v.reviewedBy : undefined,
+              reviewedAtIso: typeof v.reviewedAtIso === 'string' ? v.reviewedAtIso : undefined,
+              reviewNote: typeof v.reviewNote === 'string' ? v.reviewNote : undefined,
+              createdAtIso: String(v.createdAtIso ?? ''),
+            };
+          });
+          handlers.onDrivingOtLogs?.(logs);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/drivingOtLogs`,
+            { rethrow: false }
+          );
+        }
+      )
+    );
+  }
+
+  // 14. Driving OT Holiday Redemptions (8 hours = 1 holiday day)
+  if (handlers.onDrivingOtRedemptions) {
+    unsubs.push(
+      onSnapshot(
+        query(subColRef('drivingOtRedemptions'), orderBy('createdAtIso', 'desc'), limit(120)),
+        (snap) => {
+          const redemptions: DrivingOtRedemption[] = snap.docs.map((d) => {
+            const v = d.data();
+            const driverId: DrivingOtDriverId = v.driverId === 'cg-kuk' ? 'cg-kuk' : 'cg-kik';
+            const status: DrivingOtRedemptionStatus =
+              v.status === 'approved' || v.status === 'rejected' ? v.status : 'pending';
+            return {
+              id: String(v.id ?? d.id),
+              driverId,
+              driverName: String(v.driverName ?? (driverId === 'cg-kuk' ? 'พี่กุ๊ก' : 'พี่กิ๊ก')),
+              leaveDate: String(v.leaveDate ?? ''),
+              daysRequested: Number(v.daysRequested ?? 1),
+              hoursDeducted: Number(v.hoursDeducted ?? 8),
+              reason: typeof v.reason === 'string' ? v.reason : undefined,
+              status,
+              reviewedBy: typeof v.reviewedBy === 'string' ? v.reviewedBy : undefined,
+              reviewedAtIso: typeof v.reviewedAtIso === 'string' ? v.reviewedAtIso : undefined,
+              reviewNote: typeof v.reviewNote === 'string' ? v.reviewNote : undefined,
+              createdAtIso: String(v.createdAtIso ?? ''),
+            };
+          });
+          handlers.onDrivingOtRedemptions?.(redemptions);
+        },
+        (err) => {
+          handleFirestoreError(
+            err,
+            OperationType.LIST,
+            `households/${HOUSEHOLD_ID}/drivingOtRedemptions`,
             { rethrow: false }
           );
         }

@@ -16,6 +16,7 @@ import {
   LogOut,
   MessageSquareShare,
   Moon,
+  Power,
   RefreshCw,
   Send,
   SlidersHorizontal,
@@ -379,7 +380,11 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
           <div>
             <h2 className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] flex items-center gap-2">
               <UserCheck className="w-5 h-5 text-[#0F766E] shrink-0" />
-              <span>พี่เลี้ยงที่กำลังเข้างานอยู่ตอนนี้ ({summary.onDutyList.length} คน)</span>
+              <span>
+                {settings.caregiverAttendanceEnabled === false
+                  ? `พี่เลี้ยงที่ขึ้นเวรเข้างานอัตโนมัติวันนี้ (${summary.onDutyList.length} คน)`
+                  : `พี่เลี้ยงที่กำลังเข้างานอยู่ตอนนี้ (${summary.onDutyList.length} คน)`}
+              </span>
             </h2>
             <p className="text-xs @tablet:text-sm text-[#7C4D33] mt-0.5 tabular-nums">
               {clock.dayName} {clock.thaiDateDisplay} · {clock.timeString} น.
@@ -396,12 +401,53 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
 
         {summary.onDutyList.length === 0 ? (
           <div className="rounded-2xl bg-[#FFFBEB]/60 border border-[#FEF3C7] p-4 text-sm text-[#7C4D33]">
-            ขณะนี้ยังไม่มีพี่เลี้ยงกดเข้างาน · เมื่อพี่เลี้ยงกดเข้างานจากปุ่มหน้าหลัก ระบบจะแสดงสถานะและนับถอยหลังครบ 8 ชม. ที่นี่ทันที
+            {settings.caregiverAttendanceEnabled === false
+              ? 'วันนี้ไม่มีพี่เลี้ยงขึ้นเวรตามตาราง (ทุกคนหยุดหรือได้รับอนุมัติลางาน)'
+              : 'ขณะนี้ยังไม่มีพี่เลี้ยงกดเข้างาน · เมื่อพี่เลี้ยงกดเข้างานจากปุ่มหน้าหลัก ระบบจะแสดงสถานะและนับถอยหลังครบ 8 ชม. ที่นี่ทันที'}
           </div>
         ) : (
           <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3">
             {summary.onDutyList.map((st) => {
-              const log = st.activeLog!;
+              const log = st.activeLog;
+              if (!log) {
+                const shiftCode = st.authorizedShift;
+                const def = shiftCode ? CAREGIVER_SHIFTS[shiftCode] : null;
+                return (
+                  <div
+                    key={`auto-${st.caregiver.id}`}
+                    className="rounded-2xl bg-[#F0FDFA] border-2 border-[#5EEAD4] p-4 flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-bold text-base text-[#4A2511]">
+                          {st.caregiver.emoji} {st.caregiver.nickname}{' '}
+                          {def && (
+                            <span className="text-xs font-normal text-[#7C4D33]">
+                              ({def.label} · {def.timeRange})
+                            </span>
+                          )}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#CCFBF1] text-[#0F766E] text-[11px] font-display font-bold">
+                          ขึ้นเวรอัตโนมัติ
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5C321A] tabular-nums">
+                        {st.replacingNickname ? `เข้าแทน (${st.replacingNickname}) · ` : ''}
+                        เวลาเวร {st.autoShiftStartLabel}–{st.autoShiftEndLabel} น. ·{' '}
+                        {st.progressPercent === 0 && st.elapsedMs === 0 && !st.canClockOut
+                          ? `เริ่มกะ ${st.autoShiftStartLabel} น.`
+                          : st.canClockOut
+                          ? `ครบเวลาเวร ${st.autoShiftEndLabel} น. แล้ว`
+                          : `ทำงานแล้ว ${formatDurationThai(st.elapsedMs)} · เหลือ ${formatCountdownHHMM(st.remainingMs)} ชม.`}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-[#CCFBF1] text-[11px] font-medium text-[#0F766E]">
+                      ปิดโหมดกดเข้า–ออกงานอยู่: ระบบขึ้นเวรอัตโนมัติตามตารางเวรและวันลา
+                    </div>
+                  </div>
+                );
+              }
               const def = CAREGIVER_SHIFTS[log.shiftCode];
               return (
                 <div
@@ -1008,6 +1054,51 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
         </h2>
 
         <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3">
+          {/* Toggle 0: Enable/Disable Caregiver Clock-In / Clock-Out Attendance Mode */}
+          <div
+            className={`@tablet:col-span-2 rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 ${
+              settings.caregiverAttendanceEnabled === false
+                ? 'bg-[#FFFBEB] border-[#FCD34D]'
+                : 'bg-[#F0FDFA] border-[#5EEAD4]'
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="font-display font-bold text-xs @tablet:text-sm text-[#4A2511] flex items-center gap-1.5">
+                <Power
+                  className={`w-4 h-4 shrink-0 ${
+                    settings.caregiverAttendanceEnabled === false
+                      ? 'text-[#D97706]'
+                      : 'text-[#0F766E]'
+                  }`}
+                />
+                <span>โหมดเปิด–ปิด การลงเวลาเข้างานออกงานพนักงาน</span>
+              </div>
+              <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-relaxed">
+                {settings.caregiverAttendanceEnabled === false
+                  ? 'กำลังปิดโหมดลงเวลา: หน้าพนักงานจะเหลือเฉพาะ "แจ้งลาล่วงหน้าปฏิทิน" เท่านั้น และระบบจะขึ้นเวรเข้างานให้อัตโนมัติตามตาราง/คนแทนกะ'
+                  : 'กำลังเปิดโหมดลงเวลา: พนักงานสามารถกดเข้า–ออกงานและดูประวัติเวลาได้ตามปกติ (ปิดได้เพื่อให้เหลือเฉพาะแจ้งลาปฏิทินและขึ้นเวรอัตโนมัติ)'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings((prev) => ({
+                  ...prev,
+                  caregiverAttendanceEnabled: prev.caregiverAttendanceEnabled === false,
+                }))
+              }
+              className={`min-h-[40px] px-4 rounded-xl font-display font-bold text-xs cursor-pointer transition-colors shrink-0 ${
+                settings.caregiverAttendanceEnabled === false
+                  ? 'bg-[#D97706] hover:bg-[#B45309] text-white'
+                  : 'bg-[#0F766E] hover:bg-[#115E59] text-white'
+              }`}
+            >
+              {settings.caregiverAttendanceEnabled === false
+                ? 'ปิดลงเวลา (ขึ้นเวรอัตโนมัติ)'
+                : 'เปิดลงเวลา (ปกติ)'}
+            </button>
+          </div>
+
           {/* Toggle 1: Require Camera Check-In & Check-Out */}
           <div className="rounded-2xl bg-[#FFFBEB]/70 border border-[#FDE68A] p-4 flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -1313,43 +1404,46 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {confirmBulkClearMode ? (
-              <div className="inline-flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearCaregiverLogs(confirmBulkClearMode);
-                    setConfirmBulkClearMode(null);
-                  }}
-                  className="min-h-[34px] px-3 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
-                >
-                  ยืนยัน
-                  {confirmBulkClearMode === 'on_duty'
-                    ? `ล้างที่กำลังเข้างาน (${summary.onDutyList.length})`
-                    : confirmBulkClearMode === 'today'
-                    ? `ล้างข้อมูลวันนี้ (${todayLogsCount})`
-                    : `ล้างทั้งหมด (${caregiverLogs.length})`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmBulkClearMode(null)}
-                  className="min-h-[34px] px-2.5 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] text-xs font-semibold cursor-pointer"
-                >
-                  ยกเลิก
-                </button>
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={summary.onDutyList.length === 0}
-                  onClick={() => setConfirmBulkClearMode('on_duty')}
-                  className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FDA4AF] text-[#BE123C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>ล้างที่กำลังเข้างาน ({summary.onDutyList.length})</span>
-                </button>
+          {(() => {
+            const manualOnDutyCount = summary.statuses.filter((s) => s.activeLog !== null).length;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {confirmBulkClearMode ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearCaregiverLogs(confirmBulkClearMode);
+                        setConfirmBulkClearMode(null);
+                      }}
+                      className="min-h-[34px] px-3 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-display font-bold cursor-pointer"
+                    >
+                      ยืนยัน
+                      {confirmBulkClearMode === 'on_duty'
+                        ? `ล้างที่กำลังเข้างาน (${manualOnDutyCount})`
+                        : confirmBulkClearMode === 'today'
+                        ? `ล้างข้อมูลวันนี้ (${todayLogsCount})`
+                        : `ล้างทั้งหมด (${caregiverLogs.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkClearMode(null)}
+                      className="min-h-[34px] px-2.5 rounded-xl bg-white border border-[#FECDD3] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                    >
+                      ยกเลิก
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={manualOnDutyCount === 0}
+                      onClick={() => setConfirmBulkClearMode('on_duty')}
+                      className="min-h-[34px] px-3 rounded-xl bg-white hover:bg-[#FFE4E6] disabled:opacity-40 border border-[#FDA4AF] text-[#BE123C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>ล้างที่กำลังเข้างาน ({manualOnDutyCount})</span>
+                    </button>
                 <button
                   type="button"
                   disabled={todayLogsCount === 0}
@@ -1366,9 +1460,11 @@ export const AdminCaregiverTab: React.FC<AdminCaregiverTabProps> = ({
                 >
                   ล้างทั้งหมด ({caregiverLogs.length})
                 </button>
-              </>
-            )}
-          </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {filteredCaregiverLogs.length === 0 ? (

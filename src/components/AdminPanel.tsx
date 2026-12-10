@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CalendarClock,
   Camera,
+  Car,
   Check,
   Clock,
   Copy,
@@ -33,7 +34,6 @@ import {
   ActionId,
   ActionPenaltyType,
   ActionPermission,
-  ActionScheduleDayKey,
   AppSettings,
   AppStateData,
   BirthdayCakeDesign,
@@ -45,6 +45,9 @@ import {
   CheckInLog,
   CustomAction,
   CustomActionScheduleType,
+  DrivingOtDriverId,
+  DrivingOtLog,
+  DrivingOtRedemption,
   FaqItem,
   FestivalThemeOverride,
   Gender,
@@ -82,28 +85,31 @@ import {
   parseExcelFile,
 } from '../utils/excelSync';
 import {
+  ACTION_SETTINGS_ZONE_LIST,
+  ActionSettingsZone,
   addMinutesToHHMM,
   BUILTIN_DEFAULT_FINE_CONFIG,
-  BUILTIN_DEFAULT_SCHEDULE_DAYS,
   BUILTIN_DEFAULT_TIME_WINDOWS,
+  classifyActionSettingsZones,
   customActionToDefinition,
   EffectiveClock,
-  getBuiltInDefaultDayRuleNote,
-  getCustomActionDefaultScheduleDays,
   getHolidayBannerInfo,
+  isBuiltInActionEnabled,
+  isCustomActionEnabled,
+  isEffectiveHolidayMode,
   pad2,
   resolveActionDefinition,
   resolveActionPenaltyType,
   resolveBuiltInFineConfig,
   THAI_DAY_SHORT,
 } from '../utils/scheduleEngine';
-import { ActionDaySelector } from './ActionDaySelector';
 import { ActionFineSelector } from './ActionFineSelector';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { AdminCaregiverTab } from './AdminCaregiverTab';
 import { AdminLineCameraTab } from './AdminLineCameraTab';
 import type { AdminAccountRole } from './AdminPinModal';
 import { BirthdayCakeSvg } from './BirthdayCakeSvg';
+import { DrivingOtSection } from './DrivingOtSection';
 import { MemberAvatar } from './MemberAvatar';
 import type { OffHoursSummaryLockPayload } from './OffHoursModal';
 
@@ -184,9 +190,43 @@ interface AdminPanelProps {
   onLockOffHoursSummary?: (payload: OffHoursSummaryLockPayload) => void;
   onDeleteOffHoursSummary?: (summaryId: string) => void;
   onOpenOffHours?: () => void;
+  drivingOtLogs?: DrivingOtLog[];
+  drivingOtRedemptions?: DrivingOtRedemption[];
+  onStartDrivingOt?: (payload: {
+    driverId: DrivingOtDriverId;
+    destination: string;
+    note?: string;
+  }) => void;
+  onArriveHomeDrivingOt?: (logId: string, note?: string) => void;
+  onReviewDrivingOtLog?: (
+    logId: string,
+    status: 'approved' | 'rejected',
+    reviewNote?: string
+  ) => void;
+  onDeleteDrivingOtLog?: (logId: string) => void;
+  onRequestDrivingOtRedemption?: (payload: {
+    driverId: DrivingOtDriverId;
+    leaveDate: string;
+    daysRequested: number;
+    reason?: string;
+  }) => void;
+  onReviewDrivingOtRedemption?: (
+    redemptionId: string,
+    status: 'approved' | 'rejected',
+    reviewNote?: string
+  ) => void;
+  onDeleteDrivingOtRedemption?: (redemptionId: string) => void;
 }
 
-type AdminTab = 'schedule' | 'caregivers' | 'permissions' | 'members' | 'line_camera' | 'faq' | 'reports';
+type AdminTab =
+  | 'schedule'
+  | 'caregivers'
+  | 'driving_ot'
+  | 'permissions'
+  | 'members'
+  | 'line_camera'
+  | 'faq'
+  | 'reports';
 
 const TEAM_ORDER: TeamId[] = ['elder', 'senior', 'junior'];
 
@@ -197,11 +237,11 @@ const MOCK_PRESETS: {
   hour: number;
   minute: number;
 }[] = [
-  { label: 'วันธรรมดา 06:35 กินข้าวเช้า', dateString: '2026-12-08', dayOfWeek: 2, hour: 6, minute: 35 },
-  { label: 'วันธรรมดา 06:45 เด็กเล็กไป รร. (ตรงเวลา)', dateString: '2026-12-08', dayOfWeek: 2, hour: 6, minute: 45 },
-  { label: 'วันธรรมดา 06:48 เด็กเล็กไป รร. (สาย 3 น.)', dateString: '2026-12-08', dayOfWeek: 2, hour: 6, minute: 48 },
-  { label: 'วันธรรมดา 07:10 เด็กโตไป รร. (ตรงเวลา)', dateString: '2026-12-08', dayOfWeek: 2, hour: 7, minute: 10 },
-  { label: 'วันธรรมดา 07:16 เด็กโตไป รร. (สาย 6 น.)', dateString: '2026-12-08', dayOfWeek: 2, hour: 7, minute: 16 },
+  { label: 'วันธรรมดา 06:35 กินข้าวเช้า (ตรงเวลา)', dateString: '2026-12-08', dayOfWeek: 2, hour: 6, minute: 35 },
+  { label: 'วันธรรมดา 06:50 เด็กเล็กไป รร. (ตรงเวลา)', dateString: '2026-12-08', dayOfWeek: 2, hour: 6, minute: 50 },
+  { label: 'วันธรรมดา 07:04 เด็กเล็กไป รร. (สาย 3 น.)', dateString: '2026-12-08', dayOfWeek: 2, hour: 7, minute: 4 },
+  { label: 'วันธรรมดา 07:15 เด็กโตไป รร. (ตรงเวลา)', dateString: '2026-12-08', dayOfWeek: 2, hour: 7, minute: 15 },
+  { label: 'วันธรรมดา 07:27 เด็กโตไป รร. (สาย 6 น.)', dateString: '2026-12-08', dayOfWeek: 2, hour: 7, minute: 27 },
   { label: 'วันธรรมดา 16:00 กลับบ้าน', dateString: '2026-12-08', dayOfWeek: 2, hour: 16, minute: 0 },
   { label: 'วันธรรมดา 19:00 ตรวจชุด/การ์ตูน', dateString: '2026-12-08', dayOfWeek: 2, hour: 19, minute: 0 },
   { label: 'ศุกร์ 19:00 งดตรวจชุด', dateString: '2026-12-11', dayOfWeek: 5, hour: 19, minute: 0 },
@@ -285,6 +325,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onLockOffHoursSummary,
   onDeleteOffHoursSummary,
   onOpenOffHours,
+  drivingOtLogs = [],
+  drivingOtRedemptions = [],
+  onStartDrivingOt,
+  onArriveHomeDrivingOt,
+  onReviewDrivingOtLog,
+  onDeleteDrivingOtLog,
+  onRequestDrivingOtRedemption,
+  onReviewDrivingOtRedemption,
+  onDeleteDrivingOtRedemption,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('caregivers');
   const [otpQuickModalOpen, setOtpQuickModalOpen] = useState(false);
@@ -299,15 +348,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editActionTimeWindowLabel, setEditActionTimeWindowLabel] = useState('');
   const [editActionScheduleType, setEditActionScheduleType] =
     useState<CustomActionScheduleType>('everyday');
-  const [editActionScheduleDays, setEditActionScheduleDays] = useState<
-    ActionScheduleDayKey[] | undefined
-  >(undefined);
   const [editActionFineEnabled, setEditActionFineEnabled] = useState(false);
   const [editActionPenaltyType, setEditActionPenaltyType] = useState<ActionPenaltyType>('none');
   const [editActionFineStartTime, setEditActionFineStartTime] = useState('07:21');
   const [editActionFinePerMinute, setEditActionFinePerMinute] = useState(5);
   const [editActionFineCap, setEditActionFineCap] = useState(0);
   const [editActionError, setEditActionError] = useState('');
+  const isHolidayMode = useMemo(() => isEffectiveHolidayMode(clock, settings), [clock, settings]);
+  const [actionZoneFilter, setActionZoneFilter] = useState<ActionSettingsZone>(
+    isHolidayMode ? 'holiday' : 'school'
+  );
+  useEffect(() => {
+    setActionZoneFilter(isHolidayMode ? 'holiday' : 'school');
+  }, [isHolidayMode]);
   const [previewPhotoLog, setPreviewPhotoLog] = useState<CheckInLog | null>(null);
   const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null);
 
@@ -419,6 +472,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           offHoursLogs,
           offHoursSummaries,
           offHoursOtps,
+          drivingOtLogs,
+          drivingOtRedemptions,
           settings,
         },
         clock.dateKey
@@ -469,6 +524,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       offHoursLogs,
       offHoursSummaries,
       offHoursOtps,
+      drivingOtLogs,
+      drivingOtRedemptions,
       settings,
     };
     const nextState = applyParsedExcelImport(currentState, pendingExcelImport, excelImportMode);
@@ -499,6 +556,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           offHoursLogs,
           offHoursSummaries,
           offHoursOtps,
+          drivingOtLogs,
+          drivingOtRedemptions,
           settings,
         },
         clock.dateKey
@@ -535,6 +594,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         offHoursLogs,
         offHoursSummaries,
         offHoursOtps,
+        drivingOtLogs,
+        drivingOtRedemptions,
         settings,
       };
       const parsed = await parseActionButtonsExcelFile(file, currentState);
@@ -565,6 +626,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       offHoursLogs,
       offHoursSummaries,
       offHoursOtps,
+      drivingOtLogs,
+      drivingOtRedemptions,
       settings,
     };
     const nextState = applyParsedActionButtonsBatch(
@@ -631,6 +694,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const tabs: { id: AdminTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'caregivers', label: 'พี่เลี้ยง & เวร', Icon: Briefcase },
+    { id: 'driving_ot', label: 'OT ขับรถ (กระปุก)', Icon: Car },
     { id: 'schedule', label: 'โหมดวัน & จำลองเวลา', Icon: CalendarClock },
     { id: 'permissions', label: 'สิทธิ์ปุ่มคำสั่ง', Icon: SlidersHorizontal },
     { id: 'members', label: 'สมาชิก & โปรไฟล์', Icon: Users },
@@ -796,6 +860,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return [...customs, ...builtIns];
   }, [customActions, permissions]);
 
+  const customActionMap = useMemo(
+    () => new Map(customActions.map((ca) => [ca.id, ca])),
+    [customActions]
+  );
+
+  const actionsByZone = useMemo(() => {
+    const grouped: Record<ActionSettingsZone, ActionDefinition[]> = {
+      school: [],
+      holiday: [],
+    };
+    for (const def of allActionDefinitions) {
+      const zones = classifyActionSettingsZones(
+        def,
+        def.isCustom ? customActionMap.get(def.id) : undefined,
+        permissions[def.id]
+      );
+      for (const zone of zones) {
+        grouped[zone].push(def);
+      }
+    }
+    return grouped;
+  }, [allActionDefinitions, customActionMap, permissions]);
+
+  const isActionEnabled = (def: ActionDefinition): boolean => {
+    if (def.isCustom) {
+      const ca = customActionMap.get(def.id);
+      return ca ? isCustomActionEnabled(ca, permissions) : permissions[def.id]?.enabled !== false;
+    }
+    return isBuiltInActionEnabled(def.id as BuiltInActionId, permissions);
+  };
+
+  const handleToggleActionEnabled = (def: ActionDefinition) => {
+    const nextEnabled = !isActionEnabled(def);
+    const currentPerm = getPermissionOrDefault(def.id);
+    onUpdatePermission(def.id, {
+      ...currentPerm,
+      enabled: nextEnabled,
+    });
+    if (def.isCustom) {
+      const ca = customActionMap.get(def.id);
+      if (ca) {
+        onUpdateCustomAction({
+          ...ca,
+          enabled: nextEnabled,
+        });
+      }
+    }
+  };
+
   const startEditAction = (def: ActionDefinition) => {
     setEditActionError('');
     setConfirmDeleteActionId(null);
@@ -808,7 +921,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setEditActionStartTime(ca.startTime);
       setEditActionEndTime(ca.endTime);
       setEditActionScheduleType(ca.scheduleType);
-      setEditActionScheduleDays(ca.scheduleDays);
       setEditActionTimeWindowLabel('');
       const resolvedCustomPenalty = resolveActionPenaltyType(ca.fineEnabled, ca.penaltyType);
       setEditActionPenaltyType(resolvedCustomPenalty);
@@ -833,7 +945,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
       );
       setEditActionScheduleType('everyday');
-      setEditActionScheduleDays(perm?.customScheduleDays);
       setEditActionPenaltyType(resolvedFine.penaltyType);
       setEditActionFineEnabled(resolvedFine.enabled);
       setEditActionFineStartTime(resolvedFine.startTime);
@@ -880,7 +991,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         startTime: start,
         endTime: end,
         scheduleType: editActionScheduleType,
-        scheduleDays: editActionScheduleDays,
+        scheduleDays: undefined,
         fineEnabled: hasPenalty,
         penaltyType: editActionPenaltyType,
         fineStartTime: fineStart,
@@ -918,7 +1029,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
-        customScheduleDays: editActionScheduleDays,
+        customScheduleDays: undefined,
         customFineEnabled: fineChanged ? hasPenalty : undefined,
         customPenaltyType: fineChanged ? editActionPenaltyType : undefined,
         customFineStartTime: fineChanged ? fineStart : undefined,
@@ -939,6 +1050,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       mode: currentPerm.mode,
       allowedMemberIds: currentPerm.allowedMemberIds,
       verificationMode: currentPerm.verificationMode,
+      enabled: currentPerm.enabled,
     });
     setEditingActionId(null);
     setEditActionError('');
@@ -1026,6 +1138,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             const pendingCount =
               id === 'caregivers'
                 ? caregiverLeaves.filter((l) => l.status === 'pending').length
+                : id === 'driving_ot'
+                ? drivingOtLogs.filter((l) => l.status === 'pending').length +
+                  drivingOtRedemptions.filter((r) => r.status === 'pending').length
                 : 0;
             return (
               <button
@@ -1438,7 +1553,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 @tablet:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 @tablet:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => onUpdateSettings((prev) => ({ ...prev, dayMode: 'auto' }))}
@@ -1452,6 +1567,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => onUpdateSettings((prev) => ({ ...prev, dayMode: 'school' }))}
+                    className={`min-h-[48px] px-3 py-2 rounded-2xl text-xs @tablet:text-sm font-display font-semibold border-2 transition-colors cursor-pointer ${
+                      settings.dayMode === 'school'
+                        ? 'bg-[#059669] border-[#059669] text-white'
+                        : 'bg-white border-[#FCE7F3] text-[#4A2511] hover:bg-[#ECFDF5]'
+                    }`}
+                  >
+                    บังคับวันไปโรงเรียน
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onUpdateSettings((prev) => ({ ...prev, dayMode: 'holiday' }))}
                     className={`min-h-[48px] px-3 py-2 rounded-2xl text-xs @tablet:text-sm font-display font-semibold border-2 transition-colors cursor-pointer ${
                       settings.dayMode === 'holiday'
@@ -1459,7 +1585,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         : 'bg-white border-[#FCE7F3] text-[#4A2511] hover:bg-[#FDF2F8]'
                     }`}
                   >
-                    บังคับวันหยุดยาว
+                    บังคับวันหยุด
                   </button>
                   <button
                     type="button"
@@ -1945,60 +2071,169 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 @desktop:grid-cols-2 gap-4">
-              {allActionDefinitions.map((def) => {
-                const actionId = def.id;
-                const perm = getPermissionOrDefault(actionId);
+            {/* Mode Switcher Bar: ONLY วันไปโรงเรียน vs วันหยุด */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-white border-2 border-[#FCE7F3]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ACTION_SETTINGS_ZONE_LIST.map((zoneMeta) => {
+                  const zoneDefs = actionsByZone[zoneMeta.id];
+                  const enabledCount = zoneDefs.filter(isActionEnabled).length;
+                  const active = actionZoneFilter === zoneMeta.id;
+                  const activeClass =
+                    zoneMeta.id === 'school'
+                      ? 'bg-[#059669] text-white shadow-xs'
+                      : 'bg-[#EA580C] text-white shadow-xs';
+                  return (
+                    <button
+                      key={zoneMeta.id}
+                      type="button"
+                      onClick={() => setActionZoneFilter(zoneMeta.id)}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs @tablet:text-sm font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active ? activeClass : 'text-[#7C4D33] hover:bg-[#FDF2F8]'
+                      }`}
+                    >
+                      <span>{zoneMeta.emoji}</span>
+                      <span>{zoneMeta.shortLabel}</span>
+                      <span className="opacity-85 font-mono text-xs">
+                        ({enabledCount}/{zoneDefs.length})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                className={`px-3 py-1 rounded-xl text-xs font-display font-semibold border ${
+                  isHolidayMode
+                    ? 'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]'
+                    : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                }`}
+              >
+                {isHolidayMode ? 'โหมดปัจจุบัน: วันหยุด' : 'โหมดปัจจุบัน: วันไปโรงเรียน'}
+              </span>
+            </div>
 
-                return (
-                  <div
-                    key={actionId}
-                    className={`bg-white border-2 rounded-3xl p-4 @tablet:p-5 space-y-4 ${
-                      def.isCustom ? 'border-[#F9A8D4]' : 'border-[#FCE7F3]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-display font-bold text-base text-[#4A2511]">
-                          {def.label}
-                        </h3>
-                        <p className="text-xs font-medium text-[#DB2777] mt-0.5 tabular-nums">
-                          {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
-                          {def.timeWindowLabel}
-                        </p>
-                        {def.scheduleDaysLabel && (
-                          <p className="text-[11px] font-semibold text-[#9D174D] mt-0.5">
-                            เปิดวัน: {def.scheduleDaysLabel}
-                          </p>
-                        )}
-                        {def.fineConfig?.enabled &&
-                          (def.fineConfig.penaltyType === 'free_day' ? (
-                            <p className="text-[11px] font-semibold text-[#BE123C] mt-0.5 tabular-nums">
-                              หักวันฟรีเดย์ตั้งแต่ {def.fineConfig.startTime} น. (ไม่หักเงิน)
-                            </p>
-                          ) : (
-                            <p className="text-[11px] font-semibold text-[#B45309] mt-0.5 tabular-nums">
-                              ปรับเงินตั้งแต่ {def.fineConfig.startTime} น. · {def.fineConfig.perMinute}{' '}
-                              บ./นาที
-                              {def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''}
-                            </p>
-                          ))}
-                        {def.description && (
-                          <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
-                            {def.description}
-                          </p>
-                        )}
+            {/* Selected Zone ONLY: วันไปโรงเรียน OR วันหยุด */}
+            <div className="space-y-5">
+              {ACTION_SETTINGS_ZONE_LIST.filter((zoneMeta) => zoneMeta.id === actionZoneFilter).map(
+                (zoneMeta) => {
+                  const zoneDefs = actionsByZone[zoneMeta.id];
+                  const enabledCount = zoneDefs.filter(isActionEnabled).length;
+                  const containerTheme =
+                    zoneMeta.id === 'school'
+                      ? 'bg-[#ECFDF5]/65 border-[#A7F3D0]'
+                      : 'bg-[#FFF7ED]/75 border-[#FED7AA]';
+                  const badgeTheme =
+                    zoneMeta.id === 'school'
+                      ? 'bg-[#059669] text-white'
+                      : 'bg-[#EA580C] text-white';
+                  const titleColor =
+                    zoneMeta.id === 'school' ? 'text-[#065F46]' : 'text-[#9A3412]';
+
+                  return (
+                    <div
+                      key={zoneMeta.id}
+                      className={`rounded-3xl border-2 p-4 @tablet:p-5 space-y-4 ${containerTheme}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-black/5">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs @tablet:text-sm font-display font-bold ${badgeTheme}`}
+                            >
+                              <span>{zoneMeta.emoji}</span>
+                              <span>{zoneMeta.title}</span>
+                            </span>
+                            <span className={`text-xs font-mono font-bold ${titleColor}`}>
+                              เปิดอยู่ {enabledCount} / {zoneDefs.length} ปุ่ม
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#7C4D33] mt-1">{zoneMeta.subtitle}</p>
+                        </div>
                       </div>
 
-                      {/* Edit Button + Mode Toggle + Optional Delete for Custom Action */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            editingActionId === actionId
-                              ? cancelEditAction()
-                              : startEditAction(def)
-                          }
+                      {zoneDefs.length === 0 ? (
+                        <div className="rounded-2xl bg-white/80 border border-dashed border-[#FBCFE8] py-8 text-center text-xs text-[#7C4D33]">
+                          ยังไม่มีปุ่มคำสั่งในหมวด{zoneMeta.shortLabel}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 @desktop:grid-cols-2 gap-4">
+                          {zoneDefs.map((def) => {
+                            const actionId = def.id;
+                            const perm = getPermissionOrDefault(actionId);
+                            const isEnabled = isActionEnabled(def);
+
+                            return (
+                              <div
+                                key={actionId}
+                                className={`border-2 rounded-3xl p-4 @tablet:p-5 space-y-4 transition-all ${
+                                  !isEnabled
+                                    ? 'bg-[#F8FAFC] border-[#CBD5E1] opacity-75'
+                                    : def.isCustom
+                                    ? 'bg-white border-[#F9A8D4]'
+                                    : 'bg-white border-[#FCE7F3]'
+                                }`}
+                              >
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isEnabled}
+                                aria-label={`${isEnabled ? 'ปิด' : 'เปิด'}ใช้งานปุ่ม ${def.shortLabel}`}
+                                onClick={() => handleToggleActionEnabled(def)}
+                                className={`min-h-[28px] px-2.5 py-0.5 rounded-lg border text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                                  isEnabled
+                                    ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857] hover:bg-[#D1FAE5]'
+                                    : 'bg-[#F1F5F9] border-[#CBD5E1] text-[#64748B] hover:bg-[#E2E8F0]'
+                                }`}
+                              >
+                                <span
+                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                                    isEnabled
+                                      ? 'bg-[#059669] border-[#059669] text-white'
+                                      : 'bg-white border-[#94A3B8]'
+                                  }`}
+                                >
+                                  {isEnabled && <Check className="w-2.5 h-2.5" />}
+                                </span>
+                                <span>{isEnabled ? 'เปิดใช้งาน' : 'ปิดปุ่ม'}</span>
+                              </button>
+                              <h3 className="font-display font-bold text-base text-[#4A2511]">
+                                {def.label}
+                              </h3>
+                            </div>
+                            <p className="text-xs font-medium text-[#DB2777] mt-1 tabular-nums">
+                              {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
+                              {def.timeWindowLabel}
+                            </p>
+                            {def.fineConfig?.enabled &&
+                              (def.fineConfig.penaltyType === 'free_day' ? (
+                                <p className="text-[11px] font-semibold text-[#BE123C] mt-0.5 tabular-nums">
+                                  หักวันฟรีเดย์ตั้งแต่ {def.fineConfig.startTime} น. (ไม่หักเงิน)
+                                </p>
+                              ) : (
+                                <p className="text-[11px] font-semibold text-[#B45309] mt-0.5 tabular-nums">
+                                  ปรับเงินตั้งแต่ {def.fineConfig.startTime} น. · {def.fineConfig.perMinute}{' '}
+                                  บ./นาที
+                                  {def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''}
+                                </p>
+                              ))}
+                            {def.description && (
+                              <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
+                                {def.description}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Edit Button + Mode Toggle + Optional Delete for Custom Action */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                editingActionId === actionId
+                                  ? cancelEditAction()
+                                  : startEditAction(def)
+                              }
                           aria-label={`แก้ไขรายละเอียดและเวลาของ ${def.shortLabel}`}
                           title="แก้ไขข้อความและเวลา"
                           className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
@@ -2084,7 +2319,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               perm.customStartTime ||
                               perm.customEndTime ||
                               perm.customTimeWindowLabel ||
-                              Array.isArray(perm.customScheduleDays) ||
                               perm.customFineEnabled !== undefined ||
                               perm.customPenaltyType !== undefined ||
                               perm.customFineStartTime ||
@@ -2171,22 +2405,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             </div>
                           </div>
 
-                          <ActionDaySelector
-                            value={editActionScheduleDays}
-                            defaultDays={
-                              def.isCustom
-                                ? getCustomActionDefaultScheduleDays(editActionScheduleType)
-                                : BUILTIN_DEFAULT_SCHEDULE_DAYS[actionId as BuiltInActionId] ?? []
-                            }
-                            defaultHint={def.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
-                            systemRuleNote={
-                              def.isCustom
-                                ? undefined
-                                : getBuiltInDefaultDayRuleNote(actionId as BuiltInActionId)
-                            }
-                            onChange={setEditActionScheduleDays}
-                          />
-
                           <ActionFineSelector
                             enabled={editActionFineEnabled}
                             penaltyType={editActionPenaltyType}
@@ -2208,7 +2426,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           {def.isCustom ? (
                             <div>
                               <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                รูปแบบการแสดงเวลา
+                                โหมดวันที่เปิดใช้
                               </label>
                               <select
                                 value={editActionScheduleType}
@@ -2219,10 +2437,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 }
                                 className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
                               >
-                                <option value="everyday">ทุกวันตามเวลาที่กำหนด</option>
-                                <option value="school_weekdays">เฉพาะวันเรียนปกติ</option>
-                                <option value="weekends_holidays">เฉพาะวันหยุด / เสาร์-อาทิตย์</option>
-                                <option value="always">แสดงตลอด 24 ชม.</option>
+                                <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
+                                <option value="weekends_holidays">🏖️ เฉพาะวันหยุด</option>
+                                <option value="everyday">ทั้งวันไปโรงเรียนและวันหยุด (ตามเวลาที่กำหนด)</option>
+                                <option value="always">แสดงตลอด 24 ชม. (ทุกวัน)</option>
                               </select>
                             </div>
                           ) : (
@@ -2391,6 +2609,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       </div>
                     )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                      )}
                   </div>
                 );
               })}
@@ -3164,22 +3387,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <div>
                                 {log.fineAmount > 0 ? (
                                   <span className="font-semibold text-[#BE123C]">
+                                    {log.note?.includes('เกินเวลา / ย้อนหลัง')
+                                      ? 'เกินเวลา / ย้อนหลัง · '
+                                      : ''}
                                     สาย {log.lateMinutes} นาที · ปรับ {log.fineAmount} บ.
                                     {log.finePaid ? ' (ชำระแล้ว)' : ''}
                                   </span>
                                 ) : log.penaltyType === 'free_day' && log.lateMinutes > 0 ? (
                                   <span className="font-semibold text-[#BE123C]">
-                                    สาย {log.lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)
+                                    เกินเวลา / ย้อนหลัง · สาย {log.lateMinutes} นาที · หักวันฟรีเดย์ (ไม่หักเงิน)
                                   </span>
                                 ) : log.verifiedByAdmin ? (
-                                  <span>พี่เลี้ยงช่วยกดยืนยัน</span>
-                                ) : (
                                   <span>
+                                    {log.note ? `${log.note} · พี่เลี้ยงช่วยกดยืนยัน` : 'พี่เลี้ยงช่วยกดยืนยัน'}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={
+                                      log.note?.includes('เกินเวลา / ย้อนหลัง')
+                                        ? 'font-semibold text-[#B45309]'
+                                        : log.note?.includes('ตรงเวลา')
+                                        ? 'font-semibold text-[#15803D]'
+                                        : undefined
+                                    }
+                                  >
                                     {log.verificationMethod === 'camera' && !log.note
                                       ? 'ยืนยันด้วยกล้อง'
                                       : log.verificationMethod === 'no_pin' && !log.note
                                       ? 'กดชื่ออย่างเดียว (NO-PIN)'
-                                      : log.note || 'ปกติ'}
+                                      : log.note || 'ตรงเวลา'}
                                   </span>
                                 )}
                               </div>
@@ -3539,6 +3775,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             onOpenPermissionsTab={() => setActiveTab('permissions')}
           />
         )}
+
+        {/* ================= TAB 8: DRIVING OT (STAR JAR & MANAGER APPROVAL) ================= */}
+        {activeTab === 'driving_ot' &&
+          onStartDrivingOt &&
+          onArriveHomeDrivingOt &&
+          onReviewDrivingOtLog &&
+          onRequestDrivingOtRedemption &&
+          onReviewDrivingOtRedemption && (
+            <DrivingOtSection
+              drivingOtLogs={drivingOtLogs}
+              drivingOtRedemptions={drivingOtRedemptions}
+              clock={clock}
+              isManager
+              reviewerLabel={adminRole === 'creator' ? 'ผู้สร้าง' : 'พี่เหว่า (ผู้จัดการ)'}
+              onStartDriving={onStartDrivingOt}
+              onArriveHome={onArriveHomeDrivingOt}
+              onReviewDrivingLog={onReviewDrivingOtLog}
+              onDeleteDrivingLog={onDeleteDrivingOtLog}
+              onRequestRedemption={onRequestDrivingOtRedemption}
+              onReviewRedemption={onReviewDrivingOtRedemption}
+              onDeleteRedemption={onDeleteDrivingOtRedemption}
+            />
+          )}
       </main>
 
       {/* Quick 4-Digit Random OTP Modal (Available from any Admin tab) */}
@@ -3726,6 +3985,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         caregivers={caregivers}
         adminPin={settings.adminPin}
         skipPinCheck
+        defaultZone={actionZoneFilter}
         onClose={() => setAddCustomActionOpen(false)}
         onCreateAction={onAddCustomAction}
       />

@@ -20,7 +20,6 @@ import {
   ActionId,
   ActionPenaltyType,
   ActionPermission,
-  ActionScheduleDayKey,
   BuiltInActionId,
   Caregiver,
   CustomAction,
@@ -30,17 +29,18 @@ import {
   VerificationMode,
 } from '../types/routine';
 import {
+  ACTION_SETTINGS_ZONE_LIST,
+  ActionSettingsZone,
   BUILTIN_DEFAULT_FINE_CONFIG,
-  BUILTIN_DEFAULT_SCHEDULE_DAYS,
   BUILTIN_DEFAULT_TIME_WINDOWS,
+  classifyActionSettingsZones,
   customActionToDefinition,
-  getBuiltInDefaultDayRuleNote,
-  getCustomActionDefaultScheduleDays,
+  isBuiltInActionEnabled,
+  isCustomActionEnabled,
   resolveActionDefinition,
   resolveActionPenaltyType,
   resolveBuiltInFineConfig,
 } from '../utils/scheduleEngine';
-import { ActionDaySelector } from './ActionDaySelector';
 import { ActionFineSelector } from './ActionFineSelector';
 import { PinPad } from './PinPad';
 
@@ -50,10 +50,11 @@ interface CaregiverActionPermissionsTabProps {
   permissions: Record<string, ActionPermission>;
   customActions: CustomAction[];
   adminPin: string;
+  isHolidayMode?: boolean;
   onUpdatePermission: (actionId: ActionId, next: ActionPermission) => void;
   onUpdateCustomAction: (updated: CustomAction) => void;
   onDeleteCustomAction: (actionId: ActionId) => void;
-  onOpenAddCustomAction: () => void;
+  onOpenAddCustomAction: (activeZone?: ActionSettingsZone) => void;
   preUnlockedBy?: string;
   activeOffHoursCount?: number;
   onOpenOffHours?: () => void;
@@ -67,6 +68,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   permissions,
   customActions,
   adminPin,
+  isHolidayMode = false,
   onUpdatePermission,
   onUpdateCustomAction,
   onDeleteCustomAction,
@@ -96,9 +98,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   const [editEndTime, setEditEndTime] = useState('20:00');
   const [editTimeWindowLabel, setEditTimeWindowLabel] = useState('');
   const [editScheduleType, setEditScheduleType] = useState<CustomActionScheduleType>('everyday');
-  const [editScheduleDays, setEditScheduleDays] = useState<ActionScheduleDayKey[] | undefined>(
-    undefined
-  );
   const [editFineEnabled, setEditFineEnabled] = useState(false);
   const [editPenaltyType, setEditPenaltyType] = useState<ActionPenaltyType>('none');
   const [editFineStartTime, setEditFineStartTime] = useState('07:21');
@@ -106,6 +105,13 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
   const [editFineCap, setEditFineCap] = useState(0);
   const [editError, setEditError] = useState('');
   const [confirmDeleteActionId, setConfirmDeleteActionId] = useState<ActionId | null>(null);
+  const [zoneFilter, setZoneFilter] = useState<ActionSettingsZone>(
+    isHolidayMode ? 'holiday' : 'school'
+  );
+
+  useEffect(() => {
+    setZoneFilter(isHolidayMode ? 'holiday' : 'school');
+  }, [isHolidayMode]);
 
   useEffect(() => {
     if (unlocked || pin.length !== 4) return;
@@ -136,6 +142,29 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     const customs = customActions.map(customActionToDefinition);
     return [...customs, ...builtIns];
   }, [customActions, permissions]);
+
+  const customActionMap = useMemo(
+    () => new Map(customActions.map((ca) => [ca.id, ca])),
+    [customActions]
+  );
+
+  const actionsByZone = useMemo(() => {
+    const grouped: Record<ActionSettingsZone, ActionDefinition[]> = {
+      school: [],
+      holiday: [],
+    };
+    for (const def of allActionDefinitions) {
+      const zones = classifyActionSettingsZones(
+        def,
+        def.isCustom ? customActionMap.get(def.id) : undefined,
+        permissions[def.id]
+      );
+      for (const zone of zones) {
+        grouped[zone].push(def);
+      }
+    }
+    return grouped;
+  }, [allActionDefinitions, customActionMap, permissions]);
 
   const getPermissionOrDefault = (actionId: ActionId): ActionPermission =>
     permissions[actionId] ?? {
@@ -199,6 +228,32 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     });
   };
 
+  const isActionEnabled = (def: ActionDefinition): boolean => {
+    if (def.isCustom) {
+      const ca = customActionMap.get(def.id);
+      return ca ? isCustomActionEnabled(ca, permissions) : permissions[def.id]?.enabled !== false;
+    }
+    return isBuiltInActionEnabled(def.id as BuiltInActionId, permissions);
+  };
+
+  const handleToggleActionEnabled = (def: ActionDefinition) => {
+    const nextEnabled = !isActionEnabled(def);
+    const currentPerm = getPermissionOrDefault(def.id);
+    onUpdatePermission(def.id, {
+      ...currentPerm,
+      enabled: nextEnabled,
+    });
+    if (def.isCustom) {
+      const ca = customActionMap.get(def.id);
+      if (ca) {
+        onUpdateCustomAction({
+          ...ca,
+          enabled: nextEnabled,
+        });
+      }
+    }
+  };
+
   const startEditAction = (def: ActionDefinition) => {
     setEditError('');
     setConfirmDeleteActionId(null);
@@ -211,7 +266,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
       setEditStartTime(ca.startTime);
       setEditEndTime(ca.endTime);
       setEditScheduleType(ca.scheduleType);
-      setEditScheduleDays(ca.scheduleDays);
       setEditTimeWindowLabel('');
       const pType = resolveActionPenaltyType(ca.fineEnabled, ca.penaltyType);
       setEditFineEnabled(pType !== 'none');
@@ -236,7 +290,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
       );
       setEditScheduleType('everyday');
-      setEditScheduleDays(perm?.customScheduleDays);
       setEditFineEnabled(resolvedFine.enabled);
       setEditPenaltyType(resolvedFine.penaltyType);
       setEditFineStartTime(resolvedFine.startTime);
@@ -282,7 +335,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         startTime: start,
         endTime: end,
         scheduleType: editScheduleType,
-        scheduleDays: editScheduleDays,
+        scheduleDays: undefined,
         fineEnabled: editPenaltyType !== 'none',
         penaltyType: editPenaltyType,
         fineStartTime: fineStart,
@@ -319,7 +372,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
-        customScheduleDays: editScheduleDays,
+        customScheduleDays: undefined,
         customFineEnabled: fineChanged ? editPenaltyType !== 'none' : undefined,
         customPenaltyType: fineChanged ? editPenaltyType : undefined,
         customFineStartTime: fineChanged ? fineStart : undefined,
@@ -340,6 +393,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
       mode: currentPerm.mode,
       allowedMemberIds: currentPerm.allowedMemberIds,
       verificationMode: currentPerm.verificationMode,
+      enabled: currentPerm.enabled,
     });
     setEditingActionId(null);
     setEditError('');
@@ -411,7 +465,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           )}
           <button
             type="button"
-            onClick={onOpenAddCustomAction}
+            onClick={() => onOpenAddCustomAction(zoneFilter)}
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F472B6] hover:bg-[#EC4899] text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -432,62 +486,170 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         </div>
       </div>
 
-      {/* Action Cards Grid */}
-      <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3.5">
-        {allActionDefinitions.map((def) => {
-          const actionId = def.id;
-          const perm = getPermissionOrDefault(actionId);
+      {/* Mode Switcher Bar: ONLY วันไปโรงเรียน vs วันหยุด */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-2xl bg-white border border-[#FCE7F3]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ACTION_SETTINGS_ZONE_LIST.map((zoneMeta) => {
+            const zoneDefs = actionsByZone[zoneMeta.id];
+            const enabledCount = zoneDefs.filter(isActionEnabled).length;
+            const active = zoneFilter === zoneMeta.id;
+            const activeClass =
+              zoneMeta.id === 'school'
+                ? 'bg-[#059669] text-white shadow-xs'
+                : 'bg-[#EA580C] text-white shadow-xs';
+            return (
+              <button
+                key={zoneMeta.id}
+                type="button"
+                onClick={() => setZoneFilter(zoneMeta.id)}
+                className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs @tablet:text-sm font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  active ? activeClass : 'text-[#7C4D33] hover:bg-[#FDF2F8]'
+                }`}
+              >
+                <span>{zoneMeta.emoji}</span>
+                <span>{zoneMeta.shortLabel}</span>
+                <span className="opacity-85 font-mono text-xs">
+                  ({enabledCount}/{zoneDefs.length})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <span
+          className={`px-2.5 py-1 rounded-xl text-[11px] font-display font-semibold border ${
+            isHolidayMode
+              ? 'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]'
+              : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+          }`}
+        >
+          {isHolidayMode ? 'โหมดปัจจุบัน: วันหยุด' : 'โหมดปัจจุบัน: วันไปโรงเรียน'}
+        </span>
+      </div>
 
-          return (
-            <div
-              key={actionId}
-              className={`bg-white border-2 rounded-2xl p-3.5 @tablet:p-4 space-y-3 ${
-                def.isCustom ? 'border-[#F9A8D4]' : 'border-[#FCE7F3]'
-              }`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <h4 className="font-display font-bold text-sm @tablet:text-base text-[#4A2511]">
-                    {def.label}
-                  </h4>
-                  <p className="text-[11px] font-medium text-[#DB2777] mt-0.5 tabular-nums">
-                    {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
-                    {def.timeWindowLabel}
-                  </p>
-                  {def.scheduleDaysLabel && (
-                    <p className="text-[11px] font-semibold text-[#9D174D] mt-0.5">
-                      เปิดวัน: {def.scheduleDaysLabel}
-                    </p>
-                  )}
-                  {def.fineConfig?.enabled && (
-                    <p
-                      className={`text-[11px] font-semibold mt-0.5 tabular-nums ${
-                        def.fineConfig.penaltyType === 'free_day'
-                          ? 'text-[#BE123C]'
-                          : 'text-[#B45309]'
-                      }`}
-                    >
-                      {def.fineConfig.penaltyType === 'free_day'
-                        ? `หักวันฟรีเดย์ตั้งแต่ ${def.fineConfig.startTime} น. (ไม่หักเงิน)`
-                        : `ปรับเงินตั้งแต่ ${def.fineConfig.startTime} น. · ${def.fineConfig.perMinute} บ./นาที${
-                            def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''
-                          }`}
-                    </p>
-                  )}
-                  {def.description && (
-                    <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
-                      {def.description}
-                    </p>
-                  )}
+      {/* Selected Zone ONLY: วันไปโรงเรียน OR วันหยุด */}
+      <div className="space-y-5">
+        {ACTION_SETTINGS_ZONE_LIST.filter((zoneMeta) => zoneMeta.id === zoneFilter).map(
+          (zoneMeta) => {
+            const zoneDefs = actionsByZone[zoneMeta.id];
+            const enabledCount = zoneDefs.filter(isActionEnabled).length;
+            const containerTheme =
+              zoneMeta.id === 'school'
+                ? 'bg-[#ECFDF5]/65 border-[#A7F3D0]'
+                : 'bg-[#FFF7ED]/75 border-[#FED7AA]';
+            const badgeTheme =
+              zoneMeta.id === 'school'
+                ? 'bg-[#059669] text-white'
+                : 'bg-[#EA580C] text-white';
+            const titleColor =
+              zoneMeta.id === 'school' ? 'text-[#065F46]' : 'text-[#9A3412]';
+
+            return (
+              <section
+                key={zoneMeta.id}
+                className={`rounded-3xl border-2 p-3.5 @tablet:p-4 space-y-3.5 ${containerTheme}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-black/5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl text-xs font-display font-bold ${badgeTheme}`}
+                      >
+                        <span>{zoneMeta.emoji}</span>
+                        <span>{zoneMeta.title}</span>
+                      </span>
+                      <span className={`text-xs font-mono font-bold ${titleColor}`}>
+                        เปิดอยู่ {enabledCount} / {zoneDefs.length} ปุ่ม
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#7C4D33] mt-1">{zoneMeta.subtitle}</p>
+                  </div>
                 </div>
 
-                {/* Edit Button + Mode Toggle + Delete for Custom */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      editingActionId === actionId ? cancelEditAction() : startEditAction(def)
-                    }
+                {zoneDefs.length === 0 ? (
+                  <div className="rounded-2xl bg-white/80 border border-dashed border-[#FBCFE8] py-8 text-center text-xs text-[#7C4D33]">
+                    ยังไม่มีปุ่มคำสั่งในหมวด{zoneMeta.shortLabel}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-3.5">
+                    {zoneDefs.map((def) => {
+                      const actionId = def.id;
+                      const perm = getPermissionOrDefault(actionId);
+                      const isEnabled = isActionEnabled(def);
+
+                      return (
+                        <div
+                          key={actionId}
+                          className={`border-2 rounded-2xl p-3.5 @tablet:p-4 space-y-3 transition-all ${
+                            !isEnabled
+                              ? 'bg-[#F8FAFC] border-[#CBD5E1] opacity-75'
+                              : def.isCustom
+                              ? 'bg-white border-[#F9A8D4]'
+                              : 'bg-white border-[#FCE7F3]'
+                          }`}
+                        >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          aria-label={`${isEnabled ? 'ปิด' : 'เปิด'}ใช้งานปุ่ม ${def.shortLabel}`}
+                          onClick={() => handleToggleActionEnabled(def)}
+                          className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                            isEnabled
+                              ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857] hover:bg-[#D1FAE5]'
+                              : 'bg-[#F1F5F9] border-[#CBD5E1] text-[#64748B] hover:bg-[#E2E8F0]'
+                          }`}
+                        >
+                          <span
+                            className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                              isEnabled
+                                ? 'bg-[#059669] border-[#059669] text-white'
+                                : 'bg-white border-[#94A3B8]'
+                            }`}
+                          >
+                            {isEnabled && <Check className="w-2.5 h-2.5" />}
+                          </span>
+                          <span>{isEnabled ? 'เปิดใช้งาน' : 'ปิดปุ่ม'}</span>
+                        </button>
+                        <h4 className="font-display font-bold text-sm @tablet:text-base text-[#4A2511]">
+                          {def.label}
+                        </h4>
+                      </div>
+                      <p className="text-[11px] font-medium text-[#DB2777] mt-1 tabular-nums">
+                        {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
+                        {def.timeWindowLabel}
+                      </p>
+                      {def.fineConfig?.enabled && (
+                        <p
+                          className={`text-[11px] font-semibold mt-0.5 tabular-nums ${
+                            def.fineConfig.penaltyType === 'free_day'
+                              ? 'text-[#BE123C]'
+                              : 'text-[#B45309]'
+                          }`}
+                        >
+                          {def.fineConfig.penaltyType === 'free_day'
+                            ? `หักวันฟรีเดย์ตั้งแต่ ${def.fineConfig.startTime} น. (ไม่หักเงิน)`
+                            : `ปรับเงินตั้งแต่ ${def.fineConfig.startTime} น. · ${def.fineConfig.perMinute} บ./นาที${
+                                def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''
+                              }`}
+                        </p>
+                      )}
+                      {def.description && (
+                        <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
+                          {def.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Edit Button + Mode Toggle + Delete for Custom */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          editingActionId === actionId ? cancelEditAction() : startEditAction(def)
+                        }
                     className={`min-h-[32px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                       editingActionId === actionId
                         ? 'bg-[#DB2777] border-[#DB2777] text-white'
@@ -567,7 +729,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         perm.customStartTime ||
                         perm.customEndTime ||
                         perm.customTimeWindowLabel ||
-                        Array.isArray(perm.customScheduleDays) ||
                         perm.customFineEnabled !== undefined ||
                         perm.customPenaltyType !== undefined ||
                         perm.customFineStartTime ||
@@ -649,22 +810,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     </div>
                   </div>
 
-                  <ActionDaySelector
-                    value={editScheduleDays}
-                    defaultDays={
-                      def.isCustom
-                        ? getCustomActionDefaultScheduleDays(editScheduleType)
-                        : BUILTIN_DEFAULT_SCHEDULE_DAYS[actionId as BuiltInActionId] ?? []
-                    }
-                    defaultHint={def.isCustom ? 'ตามช่วงเวลาที่เลือก' : 'ค่าเริ่มต้นระบบ'}
-                    systemRuleNote={
-                      def.isCustom
-                        ? undefined
-                        : getBuiltInDefaultDayRuleNote(actionId as BuiltInActionId)
-                    }
-                    onChange={setEditScheduleDays}
-                  />
-
                   <ActionFineSelector
                     enabled={editFineEnabled}
                     penaltyType={editPenaltyType}
@@ -686,7 +831,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                   {def.isCustom ? (
                     <div>
                       <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                        รูปแบบการแสดงเวลา
+                        โหมดวันที่เปิดใช้
                       </label>
                       <select
                         value={editScheduleType}
@@ -695,10 +840,10 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         }
                         className="w-full h-9 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
                       >
-                        <option value="everyday">ทุกวันตามเวลาที่กำหนด</option>
-                        <option value="school_weekdays">เฉพาะวันเรียนปกติ</option>
-                        <option value="weekends_holidays">เฉพาะวันหยุด / เสาร์-อาทิตย์</option>
-                        <option value="always">แสดงตลอด 24 ชม.</option>
+                        <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
+                        <option value="weekends_holidays">🏖️ เฉพาะวันหยุด</option>
+                        <option value="everyday">ทั้งวันไปโรงเรียนและวันหยุด (ตามเวลาที่กำหนด)</option>
+                        <option value="always">แสดงตลอด 24 ชม. (ทุกวัน)</option>
                       </select>
                     </div>
                   ) : (
@@ -862,6 +1007,11 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 </div>
               )}
             </div>
+                );
+              })}
+            </div>
+                )}
+            </section>
           );
         })}
       </div>

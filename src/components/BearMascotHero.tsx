@@ -20,6 +20,7 @@ export interface BearMascotSvgProps {
   onOpenBirthdayCake: (cakeKey: string) => void;
   onOpenCaregiverModal: () => void;
   onOpenFestivalPicker: () => void;
+  onOpenDrivingOt?: () => void;
   onSecretMockTimeTrigger: () => void;
   onSecretAdminTrigger: () => void;
 }
@@ -45,6 +46,7 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
   onOpenBirthdayCake,
   onOpenCaregiverModal,
   onOpenFestivalPicker,
+  onOpenDrivingOt,
   onSecretMockTimeTrigger,
   onSecretAdminTrigger,
 }) => {
@@ -148,9 +150,34 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
         <circle cx="65" cy="49" r="24" fill="transparent" />
       </g>
 
-      {/* Right Ear */}
-      <circle cx="155" cy="49" r="22" fill="#B48867" />
-      <circle cx="155" cy="49" r="12" fill="#E7D4C2" />
+      {/* INTERACTIVE RIGHT EAR — Opens Driving OT Modal (Strictly PIN-gated for พี่กิ๊ก, พี่กุ๊ก, พี่เหว่า) */}
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenDrivingOt?.();
+        }}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenDrivingOt?.();
+          }
+        }}
+        aria-label="OT ขับรถ กระปุกสะสมชั่วโมง (หูขวาของน้องหมี · เฉพาะพี่กิ๊ก พี่กุ๊ก พี่เหว่า)"
+        className="cursor-pointer group focus:outline-none"
+      >
+        <title>หูขวาน้องหมี: OT ขับรถ (เฉพาะผู้ได้รับอนุญาต)</title>
+        <circle cx="155" cy="49" r="22" fill="#B48867" />
+        <circle
+          cx="155"
+          cy="49"
+          r="12"
+          fill="#E7D4C2"
+          className="transition-colors duration-150 group-hover:fill-[#FDE68A]"
+        />
+        <circle cx="155" cy="49" r="24" fill="transparent" />
+      </g>
 
       {/* Sitting Body (soft warm cocoa torso) */}
       <ellipse cx="110" cy="153" rx="52" ry="44" fill="#B48867" />

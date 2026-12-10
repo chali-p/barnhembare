@@ -33,6 +33,8 @@ export const CaregiverActionCard: React.FC<CaregiverActionCardProps> = ({
   const scheduledNowList = statuses.filter((s) => s.isWithinScheduledShiftNow);
   const offTodayNames = statuses.filter((s) => s.isOffToday).map((s) => s.caregiver.nickname);
 
+  const isAttendanceDisabled = settings.caregiverAttendanceEnabled === false;
+
   return (
     <button
       type="button"
@@ -45,7 +47,11 @@ export const CaregiverActionCard: React.FC<CaregiverActionCardProps> = ({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="font-display font-bold text-base @tablet:text-xl leading-snug text-[#4A2511] inline-flex items-center gap-1.5">
               <Briefcase className="w-5 h-5 text-[#B45309] shrink-0" />
-              <span>ปุ่มพี่เลี้ยง · เข้างาน / ออกงาน</span>
+              <span>
+                {isAttendanceDisabled
+                  ? 'ปุ่มพี่เลี้ยง · ปฏิทินแจ้งลา (ขึ้นเวรอัตโนมัติ)'
+                  : 'ปุ่มพี่เลี้ยง · เข้างาน / ออกงาน'}
+              </span>
             </span>
           </div>
 
@@ -54,13 +60,18 @@ export const CaregiverActionCard: React.FC<CaregiverActionCardProps> = ({
             <div className="space-y-1 pt-0.5">
               <div className="text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>กำลังเข้างานอยู่ตอนนี้ ({onDutyList.length} คน)</span>
+                <span>
+                  {isAttendanceDisabled
+                    ? `ขึ้นเวรเข้างานอัตโนมัติวันนี้ (${onDutyList.length} คน)`
+                    : `กำลังเข้างานอยู่ตอนนี้ (${onDutyList.length} คน)`}
+                </span>
               </div>
               <div className="space-y-1">
                 {onDutyList.map((entry) => {
-                  const shiftDef = entry.activeLog
-                    ? CAREGIVER_SHIFTS[entry.activeLog.shiftCode]
-                    : null;
+                  const shiftCode = entry.activeLog?.shiftCode ?? entry.authorizedShift;
+                  const shiftDef = shiftCode ? CAREGIVER_SHIFTS[shiftCode] : null;
+                  const clockInLabel =
+                    entry.activeLog?.clockInTime ?? entry.autoShiftStartLabel ?? '-';
                   return (
                     <div
                       key={entry.caregiver.id}
@@ -69,10 +80,14 @@ export const CaregiverActionCard: React.FC<CaregiverActionCardProps> = ({
                       <span className="font-display font-bold text-[#4A2511]">
                         {entry.caregiver.emoji} {entry.caregiver.nickname}{' '}
                         <span className="font-normal text-[#7C4D33]">
-                          ({shiftDef?.label} · เข้า {entry.activeLog?.clockInTime} น.)
+                          ({shiftDef?.label} · เข้า {clockInLabel} น.)
                         </span>
                       </span>
-                      {entry.canClockOut ? (
+                      {entry.isAutoDuty ? (
+                        <span className="text-xs font-semibold text-[#0F766E] tabular-nums">
+                          ขึ้นเวรอัตโนมัติ ({entry.autoShiftStartLabel}–{entry.autoShiftEndLabel} น.)
+                        </span>
+                      ) : entry.canClockOut ? (
                         <span className="font-semibold text-[#047857] inline-flex items-center gap-1 tabular-nums">
                           <LogOut className="w-3.5 h-3.5 shrink-0" />
                           ครบ 8 ชม. · พร้อมกดออกงาน
@@ -91,7 +106,9 @@ export const CaregiverActionCard: React.FC<CaregiverActionCardProps> = ({
           ) : (
             <div className="space-y-0.5 pt-0.5">
               <p className="text-xs @tablet:text-sm font-semibold text-[#92400E]">
-                ยังไม่มีพี่เลี้ยงกดเข้างานตอนนี้ — แตะเพื่อลงเวลาเข้างาน (นับ 8 ชม.)
+                {isAttendanceDisabled
+                  ? 'ไม่มีผู้ขึ้นเวรตามตารางวันนี้ — แตะเพื่อเปิดปฏิทินแจ้งลาล่วงหน้า'
+                  : 'ยังไม่มีพี่เลี้ยงกดเข้างานตอนนี้ — แตะเพื่อลงเวลาเข้างาน (นับ 8 ชม.)'}
               </p>
               {scheduledNowList.length > 0 && (
                 <p className="text-xs text-[#7C4D33]">

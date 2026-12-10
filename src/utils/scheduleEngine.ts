@@ -15,12 +15,10 @@ import {
   Member,
 } from '../types/routine';
 import {
-  addDays,
   analyzeThaiCalendarDay,
   AutoCalendarAnalysis,
   formatDateKey,
   formatThaiDateDisplay,
-  getHolidayName,
   parseDateKey,
 } from './thaiHolidays';
 
@@ -84,7 +82,7 @@ export const BUILTIN_DEFAULT_SCHEDULE_DAYS: Record<BuiltInActionId, ActionSchedu
 export function getBuiltInDefaultDayRuleNote(actionId: BuiltInActionId): string {
   switch (actionId) {
     case 'friday_phone':
-      return 'ค่าเริ่มต้นระบบ: เปิดวันศุกร์ และคืนก่อนวันหยุดนักขัตฤกษ์ (งดตรวจชุดเย็น) · หากต้องการเฉพาะวันศุกร์เท่านั้น ให้กด "กำหนดวันเอง"';
+      return 'แสดงเฉพาะวันศุกร์เท่านั้น (ช่วงเย็นในโหมดวันไปโรงเรียน)';
     case 'uniform_and_phone':
     case 'cartoon_register':
       return 'ค่าเริ่มต้นระบบ: เปิด จ.–พฤ. ยกเว้นคืนก่อนวันหยุดนักขัตฤกษ์';
@@ -173,6 +171,8 @@ export function isDayMatchedByScheduleDays(
   const isHolidayToday =
     settings.dayMode === 'holiday'
       ? true
+      : settings.dayMode === 'school'
+      ? false
       : settings.dayMode === 'auto'
       ? clock.calendarInfo.category === 'public_holiday' ||
         clock.calendarInfo.category === 'long_weekend' ||
@@ -182,7 +182,26 @@ export function isDayMatchedByScheduleDays(
   if (isHolidayToday) {
     return days.includes('holiday');
   }
+  if (settings.dayMode === 'school' && (clock.dayOfWeek === 0 || clock.dayOfWeek === 6)) {
+    return days.some(
+      (d) => d === 'mon' || d === 'tue' || d === 'wed' || d === 'thu' || d === 'fri'
+    );
+  }
   return days.includes(weekdayKey);
+}
+
+export function isBuiltInActionEnabled(
+  actionId: BuiltInActionId,
+  permissions?: Record<string, ActionPermission>
+): boolean {
+  return permissions?.[actionId]?.enabled !== false;
+}
+
+export function isCustomActionEnabled(
+  action: CustomAction,
+  permissions?: Record<string, ActionPermission>
+): boolean {
+  return action.enabled !== false && permissions?.[action.id]?.enabled !== false;
 }
 
 export interface HolidayBannerInfo {
@@ -192,63 +211,53 @@ export interface HolidayBannerInfo {
   shortTag: string;
 }
 
+export type ActiveScheduleMode = 'school' | 'holiday' | 'weekend';
+
+export function resolveActiveScheduleMode(settings: AppSettings): ActiveScheduleMode {
+  if (settings.dayMode === 'holiday') {
+    return settings.holidaySubMode === 'last_night' ? 'weekend' : 'holiday';
+  }
+  return 'school';
+}
+
+export function isEffectiveHolidayMode(
+  _clock: EffectiveClock,
+  settings: AppSettings
+): boolean {
+  return settings.dayMode === 'holiday';
+}
+
 export function getHolidayBannerInfo(
   clock: EffectiveClock,
   settings: AppSettings
 ): HolidayBannerInfo | null {
-  if (settings.dayMode === 'normal') return null;
+  const mode = resolveActiveScheduleMode(settings);
+  if (mode === 'school') return null;
 
-  const info = clock.calendarInfo;
-  const hasHolidayName = Boolean(info.holidayName);
-  const isHolidayCat =
-    info.category === 'public_holiday' ||
-    info.category === 'long_weekend' ||
-    info.category === 'holiday_last_night';
-
-  if (settings.dayMode === 'holiday' || hasHolidayName || isHolidayCat) {
-    if (info.holidayName) {
-      const lastNightSuffix =
-        info.category === 'holiday_last_night' ? ' (คืนสุดท้ายก่อนเปิดเรียน)' : '';
-      return {
-        isHolidayToday: true,
-        isTomorrowHoliday: false,
-        badgeLabel: `วันนี้วันนักขัตฤกษ์ · ${info.holidayName}${lastNightSuffix}`,
-        shortTag: `(วันนักขัตฤกษ์: ${info.holidayName})`,
-      };
-    }
-    if (info.isLongWeekend) {
-      return {
-        isHolidayToday: true,
-        isTomorrowHoliday: false,
-        badgeLabel:
-          info.category === 'holiday_last_night'
-            ? 'วันหยุดยาว / นักขัตฤกษ์ (คืนสุดท้ายก่อนเปิดเรียน)'
-            : 'วันหยุดยาว / วันนักขัตฤกษ์',
-        shortTag: '(วันหยุดยาว / นักขัตฤกษ์)',
-      };
-    }
+  if (mode === 'weekend') {
     return {
       isHolidayToday: true,
       isTomorrowHoliday: false,
-      badgeLabel: 'วันหยุดนักขัตฤกษ์ / วันหยุดพิเศษ',
-      shortTag: '(วันนักขัตฤกษ์)',
+      badgeLabel: 'โหมดวันหยุดสุดสัปดาห์',
+      shortTag: '(วันหยุดสุดสัปดาห์)',
     };
   }
 
-  const tomorrowHoliday = getHolidayName(
-    addDays(clock.dateObj, 1),
-    settings.customHolidays
-  );
-  if (tomorrowHoliday) {
+  const info = clock.calendarInfo;
+  if (info.holidayName) {
     return {
-      isHolidayToday: false,
-      isTomorrowHoliday: true,
-      badgeLabel: `พรุ่งนี้วันนักขัตฤกษ์ (${tomorrowHoliday}) · งดตรวจชุดเย็นนี้`,
-      shortTag: `(พรุ่งนี้วันนักขัตฤกษ์: ${tomorrowHoliday})`,
+      isHolidayToday: true,
+      isTomorrowHoliday: false,
+      badgeLabel: `โหมดวันหยุด · ${info.holidayName}`,
+      shortTag: `(วันหยุด: ${info.holidayName})`,
     };
   }
-
-  return null;
+  return {
+    isHolidayToday: true,
+    isTomorrowHoliday: false,
+    badgeLabel: 'โหมดวันหยุด',
+    shortTag: '(โหมดวันหยุด)',
+  };
 }
 
 export interface EffectiveClock {
@@ -271,8 +280,40 @@ export function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+function getBangkokDateParts(now: Date): {
+  hour: number;
+  minute: number;
+  second: number;
+  bangkokDateObj: Date;
+} {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+
+  const year = get('year') || now.getFullYear();
+  const month = get('month') || now.getMonth() + 1;
+  const day = get('day') || now.getDate();
+  const hour = get('hour') % 24;
+  const minute = get('minute');
+  const second = get('second');
+  const bangkokDateObj = new Date(year, month - 1, day, hour, minute, second);
+
+  return { hour, minute, second, bangkokDateObj };
+}
+
 export function getEffectiveClock(now: Date, settings: AppSettings): EffectiveClock {
-  const second = now.getSeconds();
+  const bangkok = getBangkokDateParts(now);
+  const second = bangkok.second;
 
   if (settings.mockTime.enabled) {
     const { dateString, dayOfWeek, hour, minute } = settings.mockTime;
@@ -281,7 +322,7 @@ export function getEffectiveClock(now: Date, settings: AppSettings): EffectiveCl
     if (dateString && /^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
       baseDate = parseDateKey(dateString);
     } else {
-      baseDate = new Date(now);
+      baseDate = new Date(bangkok.bangkokDateObj);
       const diff = dayOfWeek - baseDate.getDay();
       baseDate.setDate(baseDate.getDate() + diff);
     }
@@ -307,14 +348,14 @@ export function getEffectiveClock(now: Date, settings: AppSettings): EffectiveCl
     };
   }
 
-  const dayOfWeek = now.getDay();
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  const dateKey = formatDateKey(now);
-  const calendarInfo = analyzeThaiCalendarDay(now, settings.customHolidays);
+  const dayOfWeek = bangkok.bangkokDateObj.getDay();
+  const hour = bangkok.hour;
+  const minute = bangkok.minute;
+  const dateKey = formatDateKey(bangkok.bangkokDateObj);
+  const calendarInfo = analyzeThaiCalendarDay(bangkok.bangkokDateObj, settings.customHolidays);
 
   return {
-    dateObj: now,
+    dateObj: bangkok.bangkokDateObj,
     dayOfWeek,
     hour,
     minute,
@@ -323,7 +364,7 @@ export function getEffectiveClock(now: Date, settings: AppSettings): EffectiveCl
     timeString: `${pad2(hour)}:${pad2(minute)}`,
     timeWithSeconds: `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`,
     dateKey,
-    thaiDateDisplay: formatThaiDateDisplay(now),
+    thaiDateDisplay: formatThaiDateDisplay(bangkok.bangkokDateObj),
     dayName: THAI_DAY_NAMES[dayOfWeek],
     isMocked: false,
     calendarInfo,
@@ -334,36 +375,54 @@ export const BUILTIN_DEFAULT_TIME_WINDOWS: Record<
   BuiltInActionId,
   { startTime: string; endTime: string }
 > = {
-  breakfast: { startTime: '06:30', endTime: '06:40' },
-  go_school_junior: { startTime: '06:45', endTime: '07:01' },
-  go_school_senior: { startTime: '07:10', endTime: '07:25' },
-  return_home: { startTime: '15:00', endTime: '18:30' },
-  uniform_and_phone: { startTime: '18:30', endTime: '21:00' },
-  cartoon_register: { startTime: '18:30', endTime: '20:20' },
-  friday_phone: { startTime: '18:15', endTime: '20:00' },
-  homework_extend: { startTime: '20:30', endTime: '20:45' },
-  bedtime_return: { startTime: '18:30', endTime: '23:59' },
-  sunday_wakeup: { startTime: '08:00', endTime: '08:20' },
-  sunday_prep_phone: { startTime: '18:15', endTime: '20:20' },
-  sunday_bedtime: { startTime: '18:15', endTime: '23:59' },
-  holiday_phone: { startTime: '08:00', endTime: '20:20' },
+  breakfast: { startTime: '06:00', endTime: '07:10' },
+  go_school_junior: { startTime: '06:15', endTime: '07:31' },
+  go_school_senior: { startTime: '06:40', endTime: '07:51' },
+  return_home: { startTime: '14:30', endTime: '19:00' },
+  uniform_and_phone: { startTime: '18:00', endTime: '21:30' },
+  cartoon_register: { startTime: '19:15', endTime: '20:30' },
+  friday_phone: { startTime: '17:45', endTime: '20:30' },
+  homework_extend: { startTime: '20:00', endTime: '21:15' },
+  bedtime_return: { startTime: '22:15', endTime: '23:15' },
+  sunday_wakeup: { startTime: '07:30', endTime: '08:50' },
+  sunday_prep_phone: { startTime: '17:45', endTime: '21:30' },
+  sunday_bedtime: { startTime: '20:30', endTime: '21:30' },
+  holiday_phone: { startTime: '20:15', endTime: '21:15' },
   deposit_charge: { startTime: '00:00', endTime: '23:59' },
 };
 
+export const BUILTIN_RULE_WINDOWS: Partial<
+  Record<BuiltInActionId, { ruleStart: string; ruleEnd: string; ruleLabel: string }>
+> = {
+  breakfast: { ruleStart: '06:30', ruleEnd: '06:40', ruleLabel: '06:30 – 06:40 น.' },
+  go_school_junior: { ruleStart: '06:45', ruleEnd: '07:01', ruleLabel: '06:45 – 07:01 น.' },
+  go_school_senior: { ruleStart: '07:10', ruleEnd: '07:21', ruleLabel: '07:10 – 07:21 น.' },
+  return_home: { ruleStart: '15:00', ruleEnd: '18:30', ruleLabel: '15:00 – 18:30 น.' },
+  sunday_prep_phone: { ruleStart: '18:15', ruleEnd: '21:00', ruleLabel: '18:15 – 21:00 น.' },
+  friday_phone: { ruleStart: '18:15', ruleEnd: '20:00', ruleLabel: '18:15 – 20:00 น.' },
+  uniform_and_phone: { ruleStart: '18:30', ruleEnd: '21:00', ruleLabel: '18:30 – 21:00 น.' },
+  cartoon_register: { ruleStart: '19:45', ruleEnd: '20:00', ruleLabel: '19:45 – 20:00 น.' },
+  homework_extend: { ruleStart: '20:30', ruleEnd: '20:45', ruleLabel: '20:30 – 20:45 น.' },
+  sunday_bedtime: { ruleStart: '20:30', ruleEnd: '21:00', ruleLabel: 'ไม่เกิน 21:00 น.' },
+  bedtime_return: { ruleStart: '22:15', ruleEnd: '22:45', ruleLabel: 'ไม่เกิน 22:45 น.' },
+  sunday_wakeup: { ruleStart: '08:00', ruleEnd: '08:20', ruleLabel: '08:00 – 08:20 น.' },
+  holiday_phone: { ruleStart: '20:15', ruleEnd: '20:45', ruleLabel: 'ไม่เกิน 20:45 น.' },
+};
+
 export const BUILTIN_DEFAULT_FINE_CONFIG: Record<BuiltInActionId, ActionFineConfig> = {
-  breakfast: { enabled: false, penaltyType: 'none', startTime: '06:40', perMinute: 5, cap: 0 },
-  go_school_junior: { enabled: true, penaltyType: 'money', startTime: '06:46', perMinute: 5, cap: 20 },
-  go_school_senior: { enabled: true, penaltyType: 'money', startTime: '07:21', perMinute: 5, cap: 50 },
-  return_home: { enabled: false, penaltyType: 'none', startTime: '18:30', perMinute: 5, cap: 0 },
-  uniform_and_phone: { enabled: false, penaltyType: 'none', startTime: '21:00', perMinute: 5, cap: 0 },
-  cartoon_register: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
-  friday_phone: { enabled: false, penaltyType: 'none', startTime: '20:00', perMinute: 5, cap: 0 },
-  homework_extend: { enabled: false, penaltyType: 'none', startTime: '20:45', perMinute: 5, cap: 0 },
+  breakfast: { enabled: false, penaltyType: 'none', startTime: '06:41', perMinute: 5, cap: 0 },
+  go_school_junior: { enabled: true, penaltyType: 'money', startTime: '07:02', perMinute: 5, cap: 20 },
+  go_school_senior: { enabled: true, penaltyType: 'money', startTime: '07:22', perMinute: 5, cap: 50 },
+  return_home: { enabled: false, penaltyType: 'none', startTime: '18:31', perMinute: 5, cap: 0 },
+  uniform_and_phone: { enabled: false, penaltyType: 'none', startTime: '21:01', perMinute: 5, cap: 0 },
+  cartoon_register: { enabled: false, penaltyType: 'none', startTime: '20:01', perMinute: 5, cap: 0 },
+  friday_phone: { enabled: false, penaltyType: 'none', startTime: '20:01', perMinute: 5, cap: 0 },
+  homework_extend: { enabled: false, penaltyType: 'none', startTime: '20:46', perMinute: 5, cap: 0 },
   bedtime_return: { enabled: false, penaltyType: 'none', startTime: '22:46', perMinute: 5, cap: 0 },
-  sunday_wakeup: { enabled: false, penaltyType: 'none', startTime: '08:20', perMinute: 5, cap: 0 },
-  sunday_prep_phone: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
-  sunday_bedtime: { enabled: false, penaltyType: 'none', startTime: '22:46', perMinute: 5, cap: 0 },
-  holiday_phone: { enabled: false, penaltyType: 'none', startTime: '20:20', perMinute: 5, cap: 0 },
+  sunday_wakeup: { enabled: false, penaltyType: 'none', startTime: '08:21', perMinute: 5, cap: 0 },
+  sunday_prep_phone: { enabled: false, penaltyType: 'none', startTime: '21:01', perMinute: 5, cap: 0 },
+  sunday_bedtime: { enabled: false, penaltyType: 'none', startTime: '21:01', perMinute: 5, cap: 0 },
+  holiday_phone: { enabled: false, penaltyType: 'none', startTime: '20:46', perMinute: 5, cap: 0 },
   deposit_charge: { enabled: false, penaltyType: 'none', startTime: '23:59', perMinute: 5, cap: 0 },
 };
 
@@ -474,18 +533,28 @@ export function resolveActionDefinition(
     customEnd && /^[0-2][0-9]:[0-5][0-9]$/.test(customEnd) ? customEnd : defaultWin.endTime;
   const fineConfig = resolveBuiltInFineConfig(builtInId, perm);
 
+  const ruleWin = BUILTIN_RULE_WINDOWS[builtInId];
+
   if (!perm) {
     return {
       ...base,
       fineConfig,
       resolvedStartTime,
       resolvedEndTime,
+      ruleStartTime: ruleWin?.ruleStart,
+      ruleEndTime: ruleWin?.ruleEnd,
+      ruleWindowLabel: ruleWin?.ruleLabel,
     };
   }
-  const customLabel = perm.customLabel?.trim();
+  const rawCustomLabel = perm.customLabel?.trim();
+  const customLabel =
+    rawCustomLabel &&
+    rawCustomLabel !== '📱 รับมือถือวันหยุด (งดตรวจชุด)' &&
+    rawCustomLabel !== '📱 รับมือถือวันหยุด'
+      ? rawCustomLabel
+      : '';
   const customDescription = perm.customDescription?.trim();
   const customTimeWindowLabel = perm.customTimeWindowLabel?.trim();
-  const hasCustomDays = Array.isArray(perm.customScheduleDays);
 
   const resolvedLabel = customLabel || base.label;
   const resolvedShortLabel = customLabel
@@ -494,10 +563,7 @@ export function resolveActionDefinition(
   const resolvedDescription = customDescription || base.description;
   const resolvedTimeWindowLabel =
     customTimeWindowLabel ||
-    (customStart && customEnd ? `${customStart}–${customEnd} น.` : base.timeWindowLabel);
-  const scheduleDaysLabel = hasCustomDays
-    ? formatScheduleDaysLabel(perm.customScheduleDays!)
-    : undefined;
+    (customStart && customEnd ? `${customStart} – ${customEnd} น.` : ruleWin?.ruleLabel ?? base.timeWindowLabel);
 
   return {
     ...base,
@@ -505,11 +571,58 @@ export function resolveActionDefinition(
     shortLabel: resolvedShortLabel,
     description: resolvedDescription,
     timeWindowLabel: resolvedTimeWindowLabel,
-    scheduleDaysLabel,
+    scheduleDaysLabel: undefined,
     fineConfig,
     resolvedStartTime,
     resolvedEndTime,
+    ruleStartTime: ruleWin?.ruleStart,
+    ruleEndTime: ruleWin?.ruleEnd,
+    ruleWindowLabel: ruleWin?.ruleLabel,
   };
+}
+
+export function evaluateActionCheckInTiming(
+  clock: EffectiveClock,
+  action: ActionDefinition
+): {
+  hasRuleWindow: boolean;
+  isLateGrace: boolean;
+  statusLabel: 'ตรงเวลา' | 'เกินเวลา / ย้อนหลัง';
+  lateMinutes: number;
+} {
+  if (!action.ruleEndTime) {
+    return {
+      hasRuleWindow: false,
+      isLateGrace: false,
+      statusLabel: 'ตรงเวลา',
+      lateMinutes: 0,
+    };
+  }
+  const ruleEndMin = parseMinutes(action.ruleEndTime);
+  const diff = clock.totalMinutes - ruleEndMin;
+  if (diff <= 0) {
+    return {
+      hasRuleWindow: true,
+      isLateGrace: false,
+      statusLabel: 'ตรงเวลา',
+      lateMinutes: 0,
+    };
+  }
+  return {
+    hasRuleWindow: true,
+    isLateGrace: true,
+    statusLabel: 'เกินเวลา / ย้อนหลัง',
+    lateMinutes: diff,
+  };
+}
+
+export type SchoolTimePeriod = 'morning' | 'evening' | 'night';
+
+export interface SchoolPeriodMeta {
+  id: SchoolTimePeriod;
+  emoji: string;
+  label: string;
+  totalButtons: number;
 }
 
 export interface ActiveScheduleContext {
@@ -520,195 +633,144 @@ export interface ActiveScheduleContext {
   activeActions: ActionDefinition[];
   alwaysAvailableActions: ActionDefinition[];
   upcomingHint: string;
+  schoolPeriodMeta?: SchoolPeriodMeta;
 }
 
-function buildHolidaySchedule(
-  m: number,
-  subMode: HolidaySubMode,
-  titlePrefix: string,
-  alwaysAvailableActions: ActionDefinition[],
-  permissions: Record<string, ActionPermission>
-): ActiveScheduleContext {
-  const activeIds: BuiltInActionId[] = [];
-
-  if (subMode === 'with_caretaker') {
-    if (isBuiltInActiveNow(m, 'holiday_phone', 8, 0, 20, 20, permissions)) activeIds.push('holiday_phone');
-    if (isBuiltInActiveNow(m, 'homework_extend', 20, 30, 20, 45, permissions)) activeIds.push('homework_extend');
-    if (isBuiltInActiveNow(m, 'bedtime_return', 18, 0, 23, 59, permissions)) activeIds.push('bedtime_return');
-
-    return {
-      title: `${titlePrefix} · มีพี่เลี้ยงอยู่`,
-      ruleBanner:
-        'วันหยุดนักขัตฤกษ์/วันหยุดยาว (มีพี่เลี้ยงอยู่) · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-      nextActivityAnnouncement: '',
-      isSaturdayFreeDay: false,
-      activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-      alwaysAvailableActions,
-      upcomingHint:
-        activeIds.length === 0
-          ? 'ช่วงเช้าก่อน 08:00 น. พักผ่อนได้ตามสบาย ปุ่มรับมือถือวันหยุดเปิดเวลา 08:00 น.'
-          : 'ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-    };
-  }
-
-  if (subMode === 'no_caretaker') {
-    if (isBuiltInActiveNow(m, 'holiday_phone', 8, 0, 20, 20, permissions)) activeIds.push('holiday_phone');
-    if (isBuiltInActiveNow(m, 'homework_extend', 20, 30, 20, 45, permissions)) activeIds.push('homework_extend');
-    if (isBuiltInActiveNow(m, 'bedtime_return', 18, 0, 23, 59, permissions)) activeIds.push('bedtime_return');
-
-    return {
-      title: `${titlePrefix} · ไม่มีพี่เลี้ยง`,
-      ruleBanner:
-        'วันหยุด (ไม่มีพี่เลี้ยง) · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-      nextActivityAnnouncement: '',
-      isSaturdayFreeDay: false,
-      activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-      alwaysAvailableActions,
-      upcomingHint:
-        activeIds.length === 0
-          ? 'ปุ่มรับมือถือวันหยุดจะเปิดตั้งแต่ 08:00 น. · คืนมือถือไม่เกิน 22:45 น.'
-          : 'ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-    };
-  }
-
-  // subMode === 'last_night'
-  if (isBuiltInActiveNow(m, 'sunday_prep_phone', 18, 15, 20, 20, permissions)) activeIds.push('sunday_prep_phone');
-  if (isBuiltInActiveNow(m, 'homework_extend', 20, 30, 20, 45, permissions)) activeIds.push('homework_extend');
-  if (isBuiltInActiveNow(m, 'sunday_bedtime', 18, 15, 23, 59, permissions)) activeIds.push('sunday_bedtime');
-
+function getBuiltInStartEndMinutes(
+  actionId: BuiltInActionId,
+  permissions?: Record<string, ActionPermission>
+): { start: number; end: number } {
+  const perm = permissions?.[actionId];
+  const fallback = BUILTIN_DEFAULT_TIME_WINDOWS[actionId] ?? { startTime: '08:00', endTime: '20:00' };
+  const cs = perm?.customStartTime?.trim();
+  const ce = perm?.customEndTime?.trim();
+  const startStr = cs && /^[0-2][0-9]:[0-5][0-9]$/.test(cs) ? cs : fallback.startTime;
+  const endStr = ce && /^[0-2][0-9]:[0-5][0-9]$/.test(ce) ? ce : fallback.endTime;
   return {
-    title: `${titlePrefix} (คืนสุดท้ายก่อนเปิดเรียน)`,
-    ruleBanner:
-      'พรุ่งนี้เปิดเรียน! เตรียมรีดผ้า อาบน้ำ ตรวจชุด 18:15–20:20 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-    nextActivityAnnouncement: '',
-    isSaturdayFreeDay: false,
-    activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-    alwaysAvailableActions,
-    upcomingHint:
-      activeIds.length === 0
-        ? 'ช่วงเย็น 18:15–20:20 น. เตรียมตรวจชุด + รับมือถือ · คืนมือถือไม่เกิน 22:45 น.'
-        : 'ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
+    start: parseMinutes(startStr),
+    end: parseMinutes(endStr),
   };
 }
 
-function buildSaturdayFreeDaySchedule(
-  m: number,
-  members: Member[],
-  alwaysAvailableActions: ActionDefinition[],
-  permissions: Record<string, ActionPermission>
-): ActiveScheduleContext {
-  const activeIds: BuiltInActionId[] = [];
-  const hasPenaltyMembers = members.some((kid) => kid.noFreeDayPenalty);
+function isBuiltInIdActiveNow(
+  totalMinutes: number,
+  actionId: BuiltInActionId,
+  permissions?: Record<string, ActionPermission>
+): boolean {
+  const { start, end } = getBuiltInStartEndMinutes(actionId, permissions);
+  return start <= end
+    ? totalMinutes >= start && totalMinutes <= end
+    : totalMinutes >= start || totalMinutes <= end;
+}
 
-  if (hasPenaltyMembers && isBuiltInActiveNow(m, 'bedtime_return', 18, 0, 23, 59, permissions)) {
-    activeIds.push('bedtime_return');
+const SCHOOL_MODE_BUILTIN_TIMELINE: BuiltInActionId[] = [
+  'breakfast',
+  'go_school_junior',
+  'go_school_senior',
+  'return_home',
+  'friday_phone',
+  'uniform_and_phone',
+  'cartoon_register',
+  'homework_extend',
+  'bedtime_return',
+];
+
+const SCHOOL_PERIOD_GROUPS: Record<
+  SchoolTimePeriod,
+  { emoji: string; label: string; actionIds: BuiltInActionId[] }
+> = {
+  morning: {
+    emoji: '☀️',
+    label: 'ช่วงเช้า',
+    actionIds: ['breakfast', 'go_school_junior', 'go_school_senior'],
+  },
+  evening: {
+    emoji: '🌤️',
+    label: 'ช่วงเย็น',
+    actionIds: ['return_home', 'friday_phone', 'uniform_and_phone'],
+  },
+  night: {
+    emoji: '🌙',
+    label: 'ช่วงค่ำ',
+    actionIds: ['cartoon_register', 'homework_extend', 'bedtime_return'],
+  },
+};
+
+export function getSchoolTimePeriod(totalMinutes: number): SchoolTimePeriod {
+  if (totalMinutes < 12 * 60) {
+    return 'morning';
   }
-
-  return {
-    title: 'วันเสาร์ Free Day',
-    ruleBanner: hasPenaltyMembers
-      ? 'วันนี้วันเสาร์ Free Day พักผ่อนตามอัธยาศัย ยกเว้นสมาชิกที่ติดสถานะ "งด Free Day" ต้องปฏิบัติตามกติกาคืนมือถือตามเวลา'
-      : 'วันเสาร์ Free Day ปิดระบบเช็คอินประจำวัน พักผ่อนตามอัธยาศัยได้เลยนะเด็กๆ',
-    nextActivityAnnouncement: '',
-    isSaturdayFreeDay: true,
-    activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-    alwaysAvailableActions,
-    upcomingHint: 'พรุ่งนี้วันอาทิตย์ เช็คอินตื่นนอนเวลา 08:00–08:20 น.',
-  };
+  if (totalMinutes < 19 * 60 + 15) {
+    return 'evening';
+  }
+  return 'night';
 }
 
-function buildSundaySchedule(
-  m: number,
-  alwaysAvailableActions: ActionDefinition[],
-  permissions: Record<string, ActionPermission>
-): ActiveScheduleContext {
-  const activeIds: BuiltInActionId[] = [];
-  if (isBuiltInActiveNow(m, 'sunday_wakeup', 8, 0, 8, 20, permissions)) activeIds.push('sunday_wakeup');
-  if (isBuiltInActiveNow(m, 'sunday_prep_phone', 18, 15, 20, 20, permissions)) activeIds.push('sunday_prep_phone');
-  if (isBuiltInActiveNow(m, 'homework_extend', 20, 30, 20, 45, permissions)) activeIds.push('homework_extend');
-  if (isBuiltInActiveNow(m, 'sunday_bedtime', 18, 15, 23, 59, permissions)) activeIds.push('sunday_bedtime');
+const WEEKEND_MODE_BUILTIN_TIMELINE: BuiltInActionId[] = [
+  'sunday_prep_phone',
+  'sunday_bedtime',
+];
 
-  let upcomingHint =
-    'เช็คอินตื่นนอน 08:00–08:20 น. · รีดผ้าตรวจชุด 18:15–20:20 น. · ลงทะเบียนขอขยายเวลา 20:30–20:45 น. · คืนมือถือไม่เกิน 22:45 น.';
-  if (m < 8 * 60) upcomingHint = 'กิจกรรมถัดไป: เช็คอินตื่นนอน เวลา 08:00–08:20 น.';
-  else if (m > 8 * 60 + 20 && m < 18 * 60 + 15)
-    upcomingHint = 'กิจกรรมถัดไป: รีดผ้า อาบน้ำ ตรวจชุด + รับมือถือ เวลา 18:15–20:20 น.';
+const HOLIDAY_MODE_BUILTIN_TIMELINE: BuiltInActionId[] = [
+  'sunday_wakeup',
+  'holiday_phone',
+];
 
-  return {
-    title: 'วันอาทิตย์ (เตรียมตัวก่อนเปิดเรียน)',
-    ruleBanner:
-      'วันอาทิตย์ตื่นนอน 08:00–08:20 น. · เย็นรีดผ้า อาบน้ำ ตรวจชุด 18:15–20:20 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-    nextActivityAnnouncement: '',
-    isSaturdayFreeDay: false,
-    activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-    alwaysAvailableActions,
-    upcomingHint,
-  };
-}
-
-function buildSchoolWeekdaySchedule(
+export function isWeekendPreSchoolNight(
   clock: EffectiveClock,
-  isNoUniformEvening: boolean,
-  customTitle: string,
-  alwaysAvailableActions: ActionDefinition[],
-  permissions: Record<string, ActionPermission>
-): ActiveScheduleContext {
-  const m = clock.totalMinutes;
-  const activeIds: BuiltInActionId[] = [];
+  settings: AppSettings
+): boolean {
+  if (settings.dayMode === 'school') {
+    return false;
+  }
+  if (settings.dayMode === 'holiday' && settings.holidaySubMode === 'last_night') {
+    return true;
+  }
+  return (
+    clock.calendarInfo.category === 'sunday_pre_school' ||
+    clock.calendarInfo.category === 'holiday_last_night'
+  );
+}
 
-  if (isBuiltInActiveNow(m, 'breakfast', 6, 30, 6, 40, permissions)) activeIds.push('breakfast');
-  if (isBuiltInActiveNow(m, 'go_school_junior', 6, 45, 7, 1, permissions)) activeIds.push('go_school_junior');
-  if (isBuiltInActiveNow(m, 'go_school_senior', 7, 10, 7, 25, permissions)) activeIds.push('go_school_senior');
-  if (isBuiltInActiveNow(m, 'return_home', 15, 0, 18, 30, permissions)) activeIds.push('return_home');
+export function doesSchoolPrepActionMatchDay(
+  actionId: BuiltInActionId,
+  clock: EffectiveClock,
+  settings: AppSettings
+): boolean {
+  const weekendPrep = isWeekendPreSchoolNight(clock, settings);
 
-  if (!isNoUniformEvening) {
-    // Mon - Thu before a school day
-    if (isBuiltInActiveNow(m, 'uniform_and_phone', 18, 30, 21, 0, permissions)) {
-      activeIds.push('uniform_and_phone');
-    }
-    if (isBuiltInActiveNow(m, 'cartoon_register', 18, 30, 20, 20, permissions)) {
-      activeIds.push('cartoon_register');
-    }
-  } else {
-    // Friday OR weekday evening right before a holiday (no uniform needed tomorrow)
-    if (isBuiltInActiveNow(m, 'friday_phone', 18, 15, 20, 0, permissions)) {
-      activeIds.push('friday_phone');
-    }
+  if (actionId === 'sunday_prep_phone' || actionId === 'sunday_bedtime') {
+    return weekendPrep;
   }
 
-  if (isBuiltInActiveNow(m, 'homework_extend', 20, 30, 20, 45, permissions)) {
-    activeIds.push('homework_extend');
+  const isHolidayToday = isEffectiveHolidayMode(clock, settings);
+  if (isHolidayToday || weekendPrep) {
+    return false;
   }
 
-  if (isBuiltInActiveNow(m, 'bedtime_return', 18, isNoUniformEvening ? 15 : 30, 23, 59, permissions)) {
-    activeIds.push('bedtime_return');
+  // School day: check Mon-Thu vs Fri
+  const isFriday = clock.dayOfWeek === 5;
+  const isMonToThu =
+    (clock.dayOfWeek >= 1 && clock.dayOfWeek <= 4) ||
+    (settings.dayMode === 'school' && (clock.dayOfWeek === 0 || clock.dayOfWeek === 6));
+  const isMonToFri = isFriday || isMonToThu;
+
+  switch (actionId) {
+    case 'breakfast':
+    case 'go_school_junior':
+    case 'go_school_senior':
+    case 'return_home':
+    case 'homework_extend':
+    case 'bedtime_return':
+      return isMonToFri;
+    case 'friday_phone':
+      return isFriday;
+    case 'uniform_and_phone':
+    case 'cartoon_register':
+      return isMonToThu;
+    default:
+      return false;
   }
-
-  let upcomingHint = 'ทำกิจวัตรให้ตรงเวลาและดูแลมือถือตามจุดทำการบ้านนะ';
-  if (m < 6 * 60 + 30)
-    upcomingHint = 'กิจกรรมถัดไป: กินข้าวเช้า (06:30–06:40 น.) · เด็กเล็กไปโรงเรียน (06:45–07:01 น.) · เด็กโตไปโรงเรียน (07:10–07:25 น.)';
-  else if (m > 6 * 60 + 40 && m < 6 * 60 + 45)
-    upcomingHint = 'เตรียมตัวกด "เด็กเล็กไปโรงเรียน" เวลา 06:45–07:01 น.';
-  else if (m > 7 * 60 + 1 && m < 7 * 60 + 10)
-    upcomingHint = 'เตรียมตัวกด "เด็กโตไปโรงเรียน" เวลา 07:10–07:25 น.';
-  else if (m > 7 * 60 + 25 && m < 15 * 60)
-    upcomingHint = 'ตั้งใจเรียนนะเด็กๆ ปุ่มกลับบ้าน + เก็บมือถือเปิดเวลา 15:00–18:30 น.';
-  else if (m >= 15 * 60 && m < (isNoUniformEvening ? 18 * 60 + 15 : 18 * 60 + 30))
-    upcomingHint = isNoUniformEvening
-      ? 'กิจกรรมถัดไป: รับมือถือ (งดตรวจชุดก่อนวันหยุด) เวลา 18:15–20:00 น.'
-      : 'กิจกรรมถัดไป: ตรวจชุด + ขอรับมือถือ เวลา 18:30–21:00 น.';
-
-  return {
-    title: customTitle,
-    ruleBanner: isNoUniformEvening
-      ? 'พรุ่งนี้วันหยุด! ตอนเย็นกลับบ้านเก็บมือถือ 15:00–18:30 น. · งดตรวจชุด รับมือถือได้ 18:15–20:00 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.'
-      : 'ตอนเย็นกลับบ้านเก็บมือถือ 15:00–18:30 น. · ตรวจชุด + ขอรับมือถือ 18:30–21:00 น. · ดูการ์ตูน 19:45–20:00 น. · ลงทะเบียนขอขยายเวลาทำการบ้าน (ไม่เกิน 20:30–20:45 น.) : คืนมือถือไม่เกิน 22:45 น.',
-    nextActivityAnnouncement: '',
-    isSaturdayFreeDay: false,
-    activeActions: activeIds.map((id) => resolveActionDefinition(ACTION_CATALOG[id], permissions[id])),
-    alwaysAvailableActions,
-    upcomingHint,
-  };
 }
 
 function parseMinutes(hhmm: string): number {
@@ -717,21 +779,14 @@ function parseMinutes(hhmm: string): number {
 }
 
 export function customActionToDefinition(ca: CustomAction): ActionDefinition {
-  const hasCustomDays = Array.isArray(ca.scheduleDays);
-  const daysLabel = hasCustomDays ? formatScheduleDaysLabel(ca.scheduleDays!) : undefined;
-
   const scheduleLabels: Record<CustomAction['scheduleType'], string> = {
-    always: 'แสดงตลอดเวลา',
-    everyday: `ทุกวัน ${ca.startTime}–${ca.endTime} น.`,
-    school_weekdays: `วันเรียนปกติ ${ca.startTime}–${ca.endTime} น.`,
-    weekends_holidays: `วันหยุด/เสาร์-อาทิตย์ ${ca.startTime}–${ca.endTime} น.`,
+    always: 'แสดงตลอด 24 ชม.',
+    everyday: `ทุกโหมดวัน · ${ca.startTime}–${ca.endTime} น.`,
+    school_weekdays: `วันไปโรงเรียน · ${ca.startTime}–${ca.endTime} น.`,
+    weekends_holidays: `วันหยุด · ${ca.startTime}–${ca.endTime} น.`,
   };
 
-  const timeWindowLabel = hasCustomDays
-    ? ca.scheduleType === 'always'
-      ? `แสดงตลอดเวลา (${daysLabel})`
-      : `${daysLabel} · ${ca.startTime}–${ca.endTime} น.`
-    : scheduleLabels[ca.scheduleType];
+  const timeWindowLabel = scheduleLabels[ca.scheduleType];
 
   const fineStartTime =
     ca.fineStartTime && /^[0-2][0-9]:[0-5][0-9]$/.test(ca.fineStartTime.trim())
@@ -765,7 +820,7 @@ export function customActionToDefinition(ca: CustomAction): ActionDefinition {
     emoji: ca.emoji || '✨',
     description: ca.description || 'ปุ่มคำสั่งเพิ่มเติมที่พี่เลี้ยงสร้างไว้',
     timeWindowLabel,
-    scheduleDaysLabel: daysLabel,
+    scheduleDaysLabel: undefined,
     category: ca.phoneEffect !== 'none' ? 'phone' : 'routine',
     isCustom: true,
     isAlwaysAvailable: ca.scheduleType === 'always',
@@ -778,37 +833,23 @@ export function customActionToDefinition(ca: CustomAction): ActionDefinition {
 function getActiveCustomActions(
   clock: EffectiveClock,
   settings: AppSettings,
-  customActions: CustomAction[]
+  customActions: CustomAction[],
+  permissions: Record<string, ActionPermission> = {}
 ): ActionDefinition[] {
   const m = clock.totalMinutes;
-  const isSchoolDayToday =
-    settings.dayMode === 'holiday'
-      ? false
-      : settings.dayMode === 'auto'
-      ? clock.calendarInfo.category === 'weekday_school' ||
-        clock.calendarInfo.category === 'friday_school'
-      : clock.dayOfWeek >= 1 && clock.dayOfWeek <= 5;
+  const isHolidayMode = isEffectiveHolidayMode(clock, settings);
 
   return customActions
     .filter((ca) => {
-      if (Array.isArray(ca.scheduleDays)) {
-        if (!isDayMatchedByScheduleDays(ca.scheduleDays, clock, settings)) return false;
-        if (ca.scheduleType === 'always') return true;
-        const start = parseMinutes(ca.startTime);
-        const end = parseMinutes(ca.endTime);
-        return start <= end ? m >= start && m <= end : m >= start || m <= end;
-      }
+      if (!isCustomActionEnabled(ca, permissions)) return false;
 
+      if (ca.scheduleType === 'school_weekdays' && isHolidayMode) return false;
+      if (ca.scheduleType === 'weekends_holidays' && !isHolidayMode) return false;
       if (ca.scheduleType === 'always') return true;
+
       const start = parseMinutes(ca.startTime);
       const end = parseMinutes(ca.endTime);
-      const timeMatch = start <= end ? m >= start && m <= end : m >= start || m <= end;
-      if (!timeMatch) return false;
-
-      if (ca.scheduleType === 'everyday') return true;
-      if (ca.scheduleType === 'school_weekdays') return isSchoolDayToday;
-      if (ca.scheduleType === 'weekends_holidays') return !isSchoolDayToday;
-      return true;
+      return start <= end ? m >= start && m <= end : m >= start || m <= end;
     })
     .map(customActionToDefinition);
 }
@@ -816,24 +857,16 @@ function getActiveCustomActions(
 function getScheduledCustomActionsForToday(
   clock: EffectiveClock,
   settings: AppSettings,
-  customActions: CustomAction[]
+  customActions: CustomAction[],
+  permissions: Record<string, ActionPermission> = {}
 ): CustomAction[] {
-  const isSchoolDayToday =
-    settings.dayMode === 'holiday'
-      ? false
-      : settings.dayMode === 'auto'
-      ? clock.calendarInfo.category === 'weekday_school' ||
-        clock.calendarInfo.category === 'friday_school'
-      : clock.dayOfWeek >= 1 && clock.dayOfWeek <= 5;
+  const isHolidayMode = isEffectiveHolidayMode(clock, settings);
 
   return customActions.filter((ca) => {
+    if (!isCustomActionEnabled(ca, permissions)) return false;
     if (ca.scheduleType === 'always') return false;
-    if (Array.isArray(ca.scheduleDays)) {
-      return isDayMatchedByScheduleDays(ca.scheduleDays, clock, settings);
-    }
-    if (ca.scheduleType === 'everyday') return true;
-    if (ca.scheduleType === 'school_weekdays') return isSchoolDayToday;
-    if (ca.scheduleType === 'weekends_holidays') return !isSchoolDayToday;
+    if (ca.scheduleType === 'school_weekdays') return !isHolidayMode;
+    if (ca.scheduleType === 'weekends_holidays') return isHolidayMode;
     return true;
   });
 }
@@ -843,9 +876,7 @@ function buildNextActivityAnnouncement(
   settings: AppSettings,
   customActions: CustomAction[],
   permissions: Record<string, ActionPermission>,
-  builtInTimelineIds: BuiltInActionId[],
-  isSaturdayFreeDay: boolean,
-  hasPenaltyMembers: boolean
+  builtInTimelineIds: BuiltInActionId[]
 ): string {
   const m = clock.totalMinutes;
   interface UpcomingCandidate {
@@ -858,25 +889,35 @@ function buildNextActivityAnnouncement(
   const candidates: UpcomingCandidate[] = [];
 
   builtInTimelineIds.forEach((id, idx) => {
+    if (!isBuiltInActionEnabled(id, permissions)) return;
     const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
     const perm = permissions[id];
     const cs = perm?.customStartTime?.trim();
     const ce = perm?.customEndTime?.trim();
     const fallback = BUILTIN_DEFAULT_TIME_WINDOWS[id];
-    const startStr = cs && /^[0-2][0-9]:[0-5][0-9]$/.test(cs) ? cs : fallback.startTime;
-    const endStr = ce && /^[0-2][0-9]:[0-5][0-9]$/.test(ce) ? ce : fallback.endTime;
-    const startMin = parseMinutes(startStr);
+    const ruleWin = BUILTIN_RULE_WINDOWS[id];
+    const compareStartStr =
+      cs && /^[0-2][0-9]:[0-5][0-9]$/.test(cs)
+        ? cs
+        : ruleWin?.ruleStart ?? fallback.startTime;
+    const startMin = parseMinutes(compareStartStr);
+    const windowText =
+      perm?.customTimeWindowLabel?.trim() ||
+      (cs && ce && /^[0-2][0-9]:[0-5][0-9]$/.test(cs) && /^[0-2][0-9]:[0-5][0-9]$/.test(ce)
+        ? `${cs} – ${ce} น.`
+        : def.ruleWindowLabel || def.timeWindowLabel);
+
     if (startMin > m) {
       candidates.push({
         startMin,
         priority: idx,
         label: def.shortLabel,
-        windowText: `${startStr}–${endStr} น.`,
+        windowText,
       });
     }
   });
 
-  const todayCustom = getScheduledCustomActionsForToday(clock, settings, customActions);
+  const todayCustom = getScheduledCustomActionsForToday(clock, settings, customActions, permissions);
   todayCustom.forEach((ca, idx) => {
     const startMin = parseMinutes(ca.startTime);
     if (startMin > m) {
@@ -896,202 +937,167 @@ function buildNextActivityAnnouncement(
     return `กิจกรรมต่อไป: ${next.label} (${next.windowText})`;
   }
 
-  if (isSaturdayFreeDay && !hasPenaltyMembers) {
-    return 'วันเสาร์ Free Day · พักผ่อนตามอัธยาศัย';
+  const activeMode = resolveActiveScheduleMode(settings);
+  if (activeMode === 'weekend') {
+    return 'เก็บมือถือ & เข้านอนไม่เกิน 21:00 น.';
   }
-  return 'คืนมือถือไม่เกิน 22:45 น.';
+  return activeMode === 'holiday'
+    ? 'ขอขยายเวลาใช้มือถือไม่เกิน 20:45 น.'
+    : 'คืนมือถือไม่เกิน 22:45 น.';
 }
 
 export function getActiveSchedule(
   clock: EffectiveClock,
   settings: AppSettings,
-  members: Member[],
+  _members: Member[],
   customActions: CustomAction[] = [],
   permissions: Record<string, ActionPermission> = {}
 ): ActiveScheduleContext {
   const m = clock.totalMinutes;
-  const day = clock.dayOfWeek;
+  const activeMode = resolveActiveScheduleMode(settings);
   const alwaysAvailableActions: ActionDefinition[] = [];
-  const activeCustomDefs = getActiveCustomActions(clock, settings, customActions);
-  const hasPenaltyMembers = members.some((kid) => kid.noFreeDayPenalty);
+  const activeCustomDefs = getActiveCustomActions(clock, settings, customActions, permissions);
 
-  const attachCustomAndNext = (
-    ctx: ActiveScheduleContext,
-    builtInTimelineIds: BuiltInActionId[]
-  ): ActiveScheduleContext => {
-    // 1. Keep default built-in actions unless overridden by customScheduleDays that excludes today
-    const filteredActiveIds: BuiltInActionId[] = ctx.activeActions
-      .map((a) => a.id as BuiltInActionId)
-      .filter((id) => {
-        const customDays = permissions[id]?.customScheduleDays;
-        if (!Array.isArray(customDays)) return true;
-        return isDayMatchedByScheduleDays(customDays, clock, settings);
-      });
-
-    const filteredTimelineIds: BuiltInActionId[] = builtInTimelineIds.filter((id) => {
-      const customDays = permissions[id]?.customScheduleDays;
-      if (!Array.isArray(customDays)) return true;
-      return isDayMatchedByScheduleDays(customDays, clock, settings);
+  if (activeMode === 'weekend') {
+    const weekendIds = WEEKEND_MODE_BUILTIN_TIMELINE.filter((id) =>
+      isBuiltInActionEnabled(id, permissions)
+    );
+    const resolvedWeekendActions = weekendIds.map((id) => {
+      const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
+      return {
+        ...def,
+        isLockedOutsideWindow: !isBuiltInIdActiveNow(m, id, permissions),
+      };
     });
 
-    // 2. Include any built-in action explicitly scheduled for today via customScheduleDays
-    (Object.keys(ACTION_CATALOG) as BuiltInActionId[]).forEach((id) => {
-      if (id === 'deposit_charge') return;
-      const customDays = permissions[id]?.customScheduleDays;
-      if (!Array.isArray(customDays)) return;
-      if (!isDayMatchedByScheduleDays(customDays, clock, settings)) return;
-
-      if (!filteredTimelineIds.includes(id)) {
-        filteredTimelineIds.push(id);
-      }
-
-      if (!filteredActiveIds.includes(id)) {
-        const win = BUILTIN_DEFAULT_TIME_WINDOWS[id];
-        const [defStartH, defStartM] = win.startTime.split(':').map(Number);
-        const [defEndH, defEndM] = win.endTime.split(':').map(Number);
-        if (isBuiltInActiveNow(m, id, defStartH, defStartM, defEndH, defEndM, permissions)) {
-          filteredActiveIds.push(id);
-        }
-      }
-    });
-
-    const resolvedBuiltInActions = filteredActiveIds.map((id) =>
-      resolveActionDefinition(ACTION_CATALOG[id], permissions[id])
+    const nextActivityAnnouncement = buildNextActivityAnnouncement(
+      clock,
+      settings,
+      customActions,
+      permissions,
+      weekendIds
     );
 
     return {
-      ...ctx,
-      activeActions: [...resolvedBuiltInActions, ...activeCustomDefs],
-      nextActivityAnnouncement: buildNextActivityAnnouncement(
-        clock,
-        settings,
-        customActions,
-        permissions,
-        filteredTimelineIds,
-        ctx.isSaturdayFreeDay,
-        hasPenaltyMembers
-      ),
-    };
-  };
-
-  const weekdayTimeline = (isNoUniform: boolean): BuiltInActionId[] =>
-    isNoUniform
-      ? ['breakfast', 'go_school_junior', 'go_school_senior', 'return_home', 'friday_phone', 'homework_extend', 'bedtime_return']
-      : ['breakfast', 'go_school_junior', 'go_school_senior', 'return_home', 'uniform_and_phone', 'cartoon_register', 'homework_extend', 'bedtime_return'];
-
-  const holidayTimeline = (subMode: HolidaySubMode): BuiltInActionId[] =>
-    subMode === 'last_night'
-      ? ['sunday_prep_phone', 'homework_extend', 'sunday_bedtime']
-      : ['holiday_phone', 'homework_extend', 'bedtime_return'];
-
-  const sundayTimeline: BuiltInActionId[] = ['sunday_wakeup', 'sunday_prep_phone', 'homework_extend', 'sunday_bedtime'];
-  const saturdayTimeline: BuiltInActionId[] = hasPenaltyMembers ? ['bedtime_return'] : [];
-
-  // 1. Manual Holiday Override (Admin explicitly forced Holiday mode)
-  if (settings.dayMode === 'holiday') {
-    return attachCustomAndNext(
-      buildHolidaySchedule(
-        m,
-        settings.holidaySubMode,
-        'โหมดวันหยุดยาว (ตั้งค่าโดยพี่เลี้ยง)',
-        alwaysAvailableActions,
-        permissions
-      ),
-      holidayTimeline(settings.holidaySubMode)
-    );
-  }
-
-  // 2. Automatic Thai Calendar Mode (Default — automatically detects Weekdays excluding Public Holidays, Sat, Sun, and Long Weekends!)
-  if (settings.dayMode === 'auto') {
-    const info = clock.calendarInfo;
-
-    if (info.category === 'saturday_freeday') {
-      return attachCustomAndNext(
-        buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions),
-        saturdayTimeline
-      );
-    }
-
-    if (info.category === 'sunday_pre_school') {
-      return attachCustomAndNext(
-        buildSundaySchedule(m, alwaysAvailableActions, permissions),
-        sundayTimeline
-      );
-    }
-
-    if (info.category === 'holiday_last_night') {
-      const label = info.holidayName
-        ? info.holidayName
-        : `วันหยุดยาว ${info.consecutiveOffDays} วัน`;
-      return attachCustomAndNext(
-        buildHolidaySchedule(m, 'last_night', label, alwaysAvailableActions, permissions),
-        holidayTimeline('last_night')
-      );
-    }
-
-    if (info.category === 'public_holiday' || info.category === 'long_weekend') {
-      const subMode: HolidaySubMode = settings.autoHolidayHasCaretaker
-        ? 'with_caretaker'
-        : 'no_caretaker';
-      return attachCustomAndNext(
-        buildHolidaySchedule(m, subMode, info.badgeText, alwaysAvailableActions, permissions),
-        holidayTimeline(subMode)
-      );
-    }
-
-    // Regular school day (Mon–Fri, automatically excluding public holidays & custom school breaks)
-    const isFridayOrEveOfHoliday = info.category === 'friday_school' || !info.isTomorrowSchoolDay;
-    const title =
-      info.category === 'friday_school'
-        ? 'วันศุกร์ (วันเรียนปกติ · งดตรวจชุดเย็น)'
-        : !info.isTomorrowSchoolDay
-        ? `${clock.dayName} (วันเรียนปกติ · พรุ่งนี้วันหยุดงดตรวจชุด)`
-        : `${clock.dayName} (วันไปโรงเรียนปกติ)`;
-
-    return attachCustomAndNext(
-      buildSchoolWeekdaySchedule(clock, isFridayOrEveOfHoliday, title, alwaysAvailableActions, permissions),
-      weekdayTimeline(isFridayOrEveOfHoliday)
-    );
-  }
-
-  // 3. Manual Normal Mode (strictly by day-of-week Mon–Sun ignoring holiday calendar)
-  if (day === 6) {
-    return attachCustomAndNext(
-      buildSaturdayFreeDaySchedule(m, members, alwaysAvailableActions, permissions),
-      saturdayTimeline
-    );
-  }
-  if (day === 0) {
-    return attachCustomAndNext(
-      buildSundaySchedule(m, alwaysAvailableActions, permissions),
-      sundayTimeline
-    );
-  }
-  const isFriday = day === 5;
-  return attachCustomAndNext(
-    buildSchoolWeekdaySchedule(
-      clock,
-      isFriday,
-      isFriday ? 'วันศุกร์ (วันเรียนปกติ · งดตรวจชุดเย็น)' : `${clock.dayName} (วันไปโรงเรียนปกติ)`,
+      title: 'โหมดวันหยุดสุดสัปดาห์',
+      ruleBanner:
+        'โหมดวันหยุดสุดสัปดาห์ · ปุ่มกดได้เฉพาะช่วงเวลากติกาของแต่ละรายการ (นอกเวลาล็อกสีเทากดไม่ได้)',
+      nextActivityAnnouncement,
+      isSaturdayFreeDay: false,
+      activeActions: [...resolvedWeekendActions, ...activeCustomDefs],
       alwaysAvailableActions,
-      permissions
-    ),
-    weekdayTimeline(isFriday)
+      upcomingHint:
+        'เวลากติกาวันหยุดสุดสัปดาห์: เตรียมชุด + ขอรับมือถือ (18:15 – 21:00 น.) · เก็บมือถือ & เข้านอน (ไม่เกิน 21:00 น.)',
+    };
+  }
+
+  if (activeMode === 'holiday') {
+    const holidayIds = HOLIDAY_MODE_BUILTIN_TIMELINE.filter((id) =>
+      isBuiltInActionEnabled(id, permissions)
+    );
+    const resolvedHolidayActions = holidayIds.map((id) => {
+      const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
+      return {
+        ...def,
+        isLockedOutsideWindow: !isBuiltInIdActiveNow(m, id, permissions),
+      };
+    });
+
+    const nextActivityAnnouncement = buildNextActivityAnnouncement(
+      clock,
+      settings,
+      customActions,
+      permissions,
+      holidayIds
+    );
+
+    return {
+      title: 'โหมดวันหยุด',
+      ruleBanner:
+        'โหมดวันหยุด · ปุ่มกดได้เฉพาะช่วงเวลากติกาของแต่ละรายการ (นอกเวลาล็อกสีเทากดไม่ได้)',
+      nextActivityAnnouncement,
+      isSaturdayFreeDay: false,
+      activeActions: [...resolvedHolidayActions, ...activeCustomDefs],
+      alwaysAvailableActions,
+      upcomingHint:
+        'เวลากติกาโหมดวันหยุด: เช็คอินตื่นนอนวันอาทิตย์ (08:00 – 08:20 น.) · ขอขยายเวลาใช้มือถือ (ไม่เกิน 20:45 น.)',
+    };
+  }
+
+  const isFriday = clock.dayOfWeek === 5;
+  const allEnabledSchoolIds = SCHOOL_MODE_BUILTIN_TIMELINE.filter(
+    (id) => isBuiltInActionEnabled(id, permissions) && (id !== 'friday_phone' || isFriday)
   );
+
+  const activePeriod = getSchoolTimePeriod(m);
+  const periodGroup = SCHOOL_PERIOD_GROUPS[activePeriod];
+  const periodActionIds = periodGroup.actionIds.filter(
+    (id) => isBuiltInActionEnabled(id, permissions) && (id !== 'friday_phone' || isFriday)
+  );
+  const periodIdSet = new Set<BuiltInActionId>(periodActionIds);
+
+  // Include buttons in the active time period (open or locked outside rule window),
+  // plus any still-open button from an earlier period (e.g., uniform_and_phone / friday_phone open past 19:15)
+  // so nothing disappears while its check-in window is actively open.
+  const visibleSchoolIds = allEnabledSchoolIds.filter(
+    (id) => periodIdSet.has(id) || isBuiltInIdActiveNow(m, id, permissions)
+  );
+
+  const resolvedSchoolActions = visibleSchoolIds.map((id) => {
+    const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
+    return {
+      ...def,
+      isLockedOutsideWindow: !isBuiltInIdActiveNow(m, id, permissions),
+    };
+  });
+
+  const nextActivityAnnouncement = buildNextActivityAnnouncement(
+    clock,
+    settings,
+    customActions,
+    permissions,
+    allEnabledSchoolIds
+  );
+
+  const schoolTitle = `${clock.dayName} (โหมดวันไปโรงเรียน · ${periodGroup.label})`;
+
+  let upcomingHint = 'ปุ่มจะเปิดให้กดตามเวลากติกาของแต่ละรายการ (อ้างอิงเวลาประเทศไทย)';
+  if (activePeriod === 'morning') {
+    upcomingHint =
+      'ช่วงเช้ามี 3 ปุ่ม: เด็กเล็กกินข้าวเช้า (06:30 – 06:40 น.) · เด็กเล็กไปโรงเรียน (06:45 – 07:01 น.) · เด็กโตไปโรงเรียน (07:10 – 07:21 น.)';
+  } else if (activePeriod === 'evening') {
+    upcomingHint = isFriday
+      ? 'ช่วงเย็นมี 3 ปุ่ม: กลับบ้าน + เก็บมือถือ (15:00 – 18:30 น.) · ขอรับมือถือ วันศุกร์ (18:15 – 20:00 น.) · ตรวจชุด + ขอรับมือถือ จ.–พฤ. (18:30 – 21:00 น.)'
+      : 'ช่วงเย็นมี 2 ปุ่ม: กลับบ้าน + เก็บมือถือ (15:00 – 18:30 น.) · ตรวจชุด + ขอรับมือถือ จ.–พฤ. (18:30 – 21:00 น.)';
+  } else {
+    upcomingHint =
+      'ช่วงค่ำมี 3 ปุ่ม: ลงทะเบียนดูการ์ตูน (19:45 – 20:00 น.) · ขอขยายเวลาทำการบ้าน (20:30 – 20:45 น.) · เก็บมือถือ & เข้านอน (ไม่เกิน 22:45 น.)';
+  }
+
+  return {
+    title: schoolTitle,
+    ruleBanner: `โหมดวันไปโรงเรียน · ${periodGroup.label} (${periodActionIds.length} ปุ่ม) · กดได้เฉพาะช่วงเวลากติกาของแต่ละรายการ`,
+    nextActivityAnnouncement,
+    isSaturdayFreeDay: false,
+    activeActions: [...resolvedSchoolActions, ...activeCustomDefs],
+    alwaysAvailableActions,
+    upcomingHint,
+    schoolPeriodMeta: {
+      id: activePeriod,
+      emoji: periodGroup.emoji,
+      label: periodGroup.label,
+      totalButtons: periodActionIds.length,
+    },
+  };
 }
 
 export function isMemberAllowedForAction(
   member: Member,
   actionId: ActionId,
   permissions: Record<string, ActionPermission>,
-  isSaturdayFreeDay: boolean
+  _isSaturdayFreeDay: boolean
 ): boolean {
   const perm = permissions[actionId];
-  // On Saturday Free Day, only penalty kids use bedtime_return (unless customScheduleDays explicitly overrides)
-  if (isSaturdayFreeDay && actionId === 'bedtime_return' && !Array.isArray(perm?.customScheduleDays)) {
-    return member.noFreeDayPenalty;
-  }
-
   if (!perm) return true;
 
   if (perm.mode === 'individual') {
@@ -1212,3 +1218,68 @@ export function hasDoneActionToday(
 export function getMemberTodayLogs(logs: CheckInLog[], memberId: string, dateKey: string): CheckInLog[] {
   return logs.filter((l) => l.memberId === memberId && l.dateKey === dateKey);
 }
+
+export type ActionSettingsZone = 'school' | 'holiday';
+
+export interface ActionSettingsZoneMeta {
+  id: ActionSettingsZone;
+  emoji: string;
+  title: string;
+  subtitle: string;
+  shortLabel: string;
+}
+
+export const ACTION_SETTINGS_ZONE_LIST: ActionSettingsZoneMeta[] = [
+  {
+    id: 'school',
+    emoji: '🏫',
+    title: 'ปุ่มคำสั่งวันไปโรงเรียน',
+    subtitle: 'ปุ่มในโซนนี้จะแสดงเฉพาะช่วงโหมดวันไปโรงเรียนเท่านั้น · ติ๊กเปิด/ปิดใช้งานได้ทุกปุ่ม',
+    shortLabel: 'วันไปโรงเรียน',
+  },
+  {
+    id: 'holiday',
+    emoji: '🏖️',
+    title: 'ปุ่มคำสั่งวันหยุด',
+    subtitle: 'ปุ่มในโซนนี้จะแสดงเฉพาะช่วงโหมดวันหยุดเท่านั้น · ติ๊กเปิด/ปิดใช้งานได้ทุกปุ่ม',
+    shortLabel: 'วันหยุด',
+  },
+];
+
+const SCHOOL_ONLY_BUILTIN_IDS = new Set<BuiltInActionId>([
+  'breakfast',
+  'go_school_junior',
+  'go_school_senior',
+  'return_home',
+  'friday_phone',
+  'uniform_and_phone',
+  'cartoon_register',
+  'homework_extend',
+  'bedtime_return',
+]);
+
+const HOLIDAY_ONLY_BUILTIN_IDS = new Set<BuiltInActionId>([
+  'sunday_wakeup',
+  'holiday_phone',
+  'sunday_prep_phone',
+  'sunday_bedtime',
+]);
+
+export function classifyActionSettingsZones(
+  def: ActionDefinition,
+  customAction?: CustomAction,
+  _perm?: ActionPermission
+): ActionSettingsZone[] {
+  if (def.isCustom && customAction) {
+    if (customAction.scheduleType === 'school_weekdays') return ['school'];
+    if (customAction.scheduleType === 'weekends_holidays') return ['holiday'];
+    return ['school', 'holiday'];
+  }
+
+  const builtInId = def.id as BuiltInActionId;
+  if (SCHOOL_ONLY_BUILTIN_IDS.has(builtInId)) return ['school'];
+  if (HOLIDAY_ONLY_BUILTIN_IDS.has(builtInId)) return ['holiday'];
+  return ['school', 'holiday'];
+}
+
+

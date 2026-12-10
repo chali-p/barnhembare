@@ -14,6 +14,7 @@ import {
 import {
   calculateActionLateFee,
   EffectiveClock,
+  evaluateActionCheckInTiming,
   hasDoneActionToday,
   isMemberAllowedForAction,
   resolveBuiltInFineConfig,
@@ -142,11 +143,13 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
     onClose,
   ]);
 
-  if (!action) return null;
+  if (!action || action.isLockedOutsideWindow) return null;
 
   const eligibleMembers = members.filter((m) =>
     isMemberAllowedForAction(m, action.id, permissions, isSaturdayFreeDay)
   );
+
+  const timing = evaluateActionCheckInTiming(clock, action);
 
   const activeFineConfig = action.isCustom
     ? action.fineConfig
@@ -289,23 +292,42 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                   </span>
                 </div>
               )}
-              {activeFineConfig?.enabled &&
-                (activeFineConfig.penaltyType === 'free_day' ? (
+              {activeFineConfig?.enabled ? (
+                activeFineConfig.penaltyType === 'free_day' ? (
                   <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2 text-xs text-[#9F1239] font-medium">
                     <span className="font-display font-bold">บทลงโทษสาย (หักวันฟรีเดย์): </span>
-                    กดก่อน {activeFineConfig.startTime} น. ปกติ · กดตั้งแต่{' '}
-                    {activeFineConfig.startTime} น. เป็นต้นไป หักวันฟรีเดย์วันเสาร์ (ไม่หักเงิน)
-                    {action.resolvedEndTime ? ` · ปุ่มปิด ${action.resolvedEndTime} น.` : ''}
+                    กดก่อน {activeFineConfig.startTime} น. สถานะ &quot;ตรงเวลา&quot; · กดตั้งแต่{' '}
+                    {activeFineConfig.startTime} น. บันทึก &quot;เกินเวลา / ย้อนหลัง&quot; และหักวันฟรีเดย์วันเสาร์
                   </div>
                 ) : (
                   <div className="rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] px-3.5 py-2 text-xs text-[#92400E] font-medium">
-                    <span className="font-display font-bold">เวลาปรับเงินสาย: </span>
-                    กดก่อน {activeFineConfig.startTime} น. ไม่มีค่าปรับ · เริ่มปรับตั้งแต่{' '}
-                    {activeFineConfig.startTime} น. นาทีละ {activeFineConfig.perMinute} บ.
+                    <span className="font-display font-bold">กติกาและเวลาปรับสาย: </span>
+                    กดก่อน {activeFineConfig.startTime} น. สถานะ &quot;ตรงเวลา&quot; (ไม่มีค่าปรับ) · หลัง{' '}
+                    {action.ruleEndTime ?? activeFineConfig.startTime} น. บันทึก &quot;เกินเวลา / ย้อนหลัง&quot; และปรับนาทีละ{' '}
+                    {activeFineConfig.perMinute} บ.
                     {activeFineConfig.cap > 0 ? ` (เพดานไม่เกิน ${activeFineConfig.cap} บ.)` : ''}
-                    {action.resolvedEndTime ? ` · ปุ่มปิด ${action.resolvedEndTime} น.` : ''}
                   </div>
-                ))}
+                )
+              ) : (
+                timing.hasRuleWindow && (
+                  <div
+                    className={`rounded-2xl border px-3.5 py-2 text-xs font-medium ${
+                      timing.isLateGrace
+                        ? 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]'
+                        : 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                    }`}
+                  >
+                    <span className="font-display font-bold">
+                      {timing.isLateGrace
+                        ? 'สถานะตอนนี้: เกินเวลา / ย้อนหลัง · '
+                        : 'สถานะตอนนี้: ตรงเวลา · '}
+                    </span>
+                    {timing.isLateGrace
+                      ? `เลยเวลากติกา (${action.ruleWindowLabel ?? action.timeWindowLabel}) มาแล้ว ${timing.lateMinutes} นาที`
+                      : `เวลากติกา ${action.ruleWindowLabel ?? action.timeWindowLabel}`}
+                  </div>
+                )
+              )}
 
               {eligibleMembers.length === 0 ? (
                 <div className="text-center py-10 text-[#7C4D33]">
@@ -338,7 +360,8 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
 
                           const missingUniform =
                             Boolean(action.requiresUniformChecked) &&
-                            !hasDoneActionToday(logs, kid.id, 'uniform_and_phone', clock.dateKey);
+                            !hasDoneActionToday(logs, kid.id, 'uniform_and_phone', clock.dateKey) &&
+                            !hasDoneActionToday(logs, kid.id, 'sunday_prep_phone', clock.dateKey);
 
                           const disabled = alreadyDone || missingUniform;
 
@@ -474,17 +497,17 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                       {TEAM_META[selectedMember.team].name} · เวลาบันทึก {clock.timeString} น.
                     </p>
 
-                    {lateInfo && activeFineConfig?.enabled && (
+                    {lateInfo && activeFineConfig?.enabled ? (
                       <div className="mt-3 pt-3 border-t border-[#FDE68A] text-sm w-full">
                         {lateInfo.lateMinutes === 0 ? (
                           <p className="font-semibold text-[#15803D]">
                             {lateInfo.penaltyType === 'free_day'
-                              ? `มาตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่ถูกหักวันฟรีเดย์`
-                              : `มาตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่มีค่าปรับ`}
+                              ? `สถานะ: ตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่ถูกหักวันฟรีเดย์`
+                              : `สถานะ: ตรงเวลา (ก่อน ${activeFineConfig.startTime} น.) ไม่มีค่าปรับ`}
                           </p>
                         ) : lateInfo.penaltyType === 'free_day' ? (
                           <p className="font-semibold text-[#BE123C]">
-                            สาย {lateInfo.lateMinutes} นาที · หักวันฟรีเดย์วันเสาร์อัตโนมัติ
+                            สถานะ: เกินเวลา / ย้อนหลัง · สาย {lateInfo.lateMinutes} นาที · หักวันฟรีเดย์วันเสาร์อัตโนมัติ
                             (ไม่หักเงิน 0 บ.)
                             <span className="block text-xs font-normal text-[#7C4D33] mt-0.5">
                               (เริ่มหักตั้งแต่ {activeFineConfig.startTime} น. เป็นต้นไป ·
@@ -493,7 +516,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                           </p>
                         ) : (
                           <p className="font-semibold text-[#BE123C]">
-                            สาย {lateInfo.lateMinutes} นาที · ค่าปรับอัตโนมัติ{' '}
+                            สถานะ: เกินเวลา / ย้อนหลัง · สาย {lateInfo.lateMinutes} นาที · ค่าปรับอัตโนมัติ{' '}
                             {lateInfo.fineAmount} บาท
                             <span className="block text-xs font-normal text-[#7C4D33] mt-0.5">
                               (เริ่มปรับตั้งแต่ {activeFineConfig.startTime} น. · นาทีละ{' '}
@@ -503,7 +526,19 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                           </p>
                         )}
                       </div>
-                    )}
+                    ) : timing.hasRuleWindow ? (
+                      <div className="mt-3 pt-3 border-t border-[#FDE68A] text-sm w-full">
+                        {timing.isLateGrace ? (
+                          <p className="font-semibold text-[#B45309]">
+                            สถานะที่บันทึก: เกินเวลา / ย้อนหลัง (+{timing.lateMinutes} นาที หลัง {action.ruleEndTime} น.)
+                          </p>
+                        ) : (
+                          <p className="font-semibold text-[#15803D]">
+                            สถานะที่บันทึก: ตรงเวลา ({action.ruleWindowLabel ?? `ก่อน ${action.ruleEndTime} น.`})
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
 
                   <PinPad

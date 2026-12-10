@@ -38,6 +38,9 @@ import {
   CaregiverShiftCode,
   CaregiverShiftLog,
   CustomAction,
+  DrivingOtDriverId,
+  DrivingOtLog,
+  DrivingOtRedemption,
   Member,
 } from '../types/routine';
 import {
@@ -65,13 +68,19 @@ import {
   SHIFT_CODES_ORDER,
   WEEKLY_CAREGIVER_SCHEDULE,
 } from '../utils/caregiverSchedule';
-import { EffectiveClock, getHolidayBannerInfo } from '../utils/scheduleEngine';
+import {
+  ActionSettingsZone,
+  EffectiveClock,
+  getHolidayBannerInfo,
+  isEffectiveHolidayMode,
+} from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { BearCaregiverCalendar } from './BearCaregiverCalendar';
 import { CameraCheckInView } from './CameraCheckInView';
 import { CaregiverActionPermissionsTab } from './CaregiverActionPermissionsTab';
 import { CaregiverAdvanceLeaveForm } from './CaregiverAdvanceLeaveForm';
+import { DrivingOtSection } from './DrivingOtSection';
 import { PinPad } from './PinPad';
 
 export interface CaregiverAttendanceSubmissionMeta {
@@ -137,6 +146,32 @@ interface CaregiverShiftModalProps {
   onRequestSyncCaregivers: (onlyUnsynced: boolean) => void;
   activeOffHoursCount?: number;
   onOpenOffHours?: () => void;
+  drivingOtLogs?: DrivingOtLog[];
+  drivingOtRedemptions?: DrivingOtRedemption[];
+  onStartDrivingOt?: (payload: {
+    driverId: DrivingOtDriverId;
+    destination: string;
+    note?: string;
+  }) => void;
+  onArriveHomeDrivingOt?: (logId: string, note?: string) => void;
+  onReviewDrivingOtLog?: (
+    logId: string,
+    status: 'approved' | 'rejected',
+    reviewNote?: string
+  ) => void;
+  onDeleteDrivingOtLog?: (logId: string) => void;
+  onRequestDrivingOtRedemption?: (payload: {
+    driverId: DrivingOtDriverId;
+    leaveDate: string;
+    daysRequested: number;
+    reason?: string;
+  }) => void;
+  onReviewDrivingOtRedemption?: (
+    redemptionId: string,
+    status: 'approved' | 'rejected',
+    reviewNote?: string
+  ) => void;
+  onDeleteDrivingOtRedemption?: (redemptionId: string) => void;
 }
 
 type ModalTab =
@@ -144,7 +179,8 @@ type ModalTab =
   | 'leave_advance'
   | 'schedule'
   | 'history'
-  | 'action_perms';
+  | 'action_perms'
+  | 'driving_ot';
 
 interface PendingAction {
   type: 'clock_in' | 'clock_out';
@@ -244,6 +280,15 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   onRequestSyncCaregivers,
   activeOffHoursCount = 0,
   onOpenOffHours,
+  drivingOtLogs = [],
+  drivingOtRedemptions = [],
+  onStartDrivingOt,
+  onArriveHomeDrivingOt,
+  onReviewDrivingOtLog,
+  onDeleteDrivingOtLog,
+  onRequestDrivingOtRedemption,
+  onReviewDrivingOtRedemption,
+  onDeleteDrivingOtRedemption,
 }) => {
   // Doorway PIN Gate (always locked on open until an employee enters PIN)
   const [authenticatedCaregiverId, setAuthenticatedCaregiverId] = useState<string | null>(null);
@@ -252,8 +297,15 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   const [gatePinError, setGatePinError] = useState('');
   const [gatePinShakeKey, setGatePinShakeKey] = useState(0);
 
-  const [activeTab, setActiveTab] = useState<ModalTab>('attendance');
+  const attendanceEnabled = settings.caregiverAttendanceEnabled !== false;
+  const [activeTab, setActiveTab] = useState<ModalTab>(
+    attendanceEnabled ? 'attendance' : 'leave_advance'
+  );
   const [addActionOpenInHub, setAddActionOpenInHub] = useState(false);
+  const isHolidayMode = useMemo(() => isEffectiveHolidayMode(clock, settings), [clock, settings]);
+  const [addActionZoneInHub, setAddActionZoneInHub] = useState<ActionSettingsZone>(
+    isHolidayMode ? 'holiday' : 'school'
+  );
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>(clock.dateKey);
   const [subView, setSubView] = useState<ModalSubView>({ kind: 'main' });
   const [pinValue, setPinValue] = useState('');
@@ -282,6 +334,17 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     [caregivers, authenticatedCaregiverId]
   );
   const isGateUnlocked = Boolean(authenticatedCaregiver || isAdminSession);
+  // Strict visibility rule: ONLY พี่กิ๊ก (cg-kik), พี่กุ๊ก (cg-kuk), and Manager (พี่เหว่า / Admin / Creator)
+  const canAccessDrivingOt =
+    isAdminSession ||
+    authenticatedCaregiver?.id === 'cg-kik' ||
+    authenticatedCaregiver?.id === 'cg-kuk';
+  const activeOrPendingDrivingOtCount = useMemo(
+    () =>
+      drivingOtLogs.filter((l) => l.status === 'driving' || l.status === 'pending').length +
+      drivingOtRedemptions.filter((r) => r.status === 'pending').length,
+    [drivingOtLogs, drivingOtRedemptions]
+  );
 
   const summary = useMemo(
     () =>
@@ -366,7 +429,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setIsAdminSession(false);
       setGatePin('');
       setGatePinError('');
-      setActiveTab('attendance');
+      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
       setSelectedAttendanceDate(clock.dateKey);
       setSubView({ kind: 'main' });
       setPinValue('');
@@ -381,6 +444,13 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, clock.dateKey]);
+
+  // Ensure leave_advance is active whenever attendance mode is turned OFF
+  useEffect(() => {
+    if (!attendanceEnabled && activeTab !== 'leave_advance') {
+      setActiveTab('leave_advance');
+    }
+  }, [attendanceEnabled, activeTab]);
 
   const holidayWeekday = isSchoolHolidayForCaregivers(clock, settings);
 
@@ -699,7 +769,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setIsAdminSession(false);
       setGatePin('');
       setGatePinError('');
-      setActiveTab('attendance');
+      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
       setSubView({ kind: 'main' });
       return;
     }
@@ -708,7 +778,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setAuthenticatedCaregiverId(null);
       setGatePin('');
       setGatePinError('');
-      setActiveTab('attendance');
+      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
       setSubView({ kind: 'main' });
       return;
     }
@@ -722,7 +792,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
     setIsAdminSession(false);
     setGatePin('');
     setGatePinError('');
-    setActiveTab('attendance');
+    setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
     setSubView({ kind: 'main' });
     setLastCompletedBanner(null);
     setLastSheetSyncResult(null);
@@ -829,7 +899,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                 {!isGateUnlocked ? (
                   <>
                     <Lock className="w-5 h-5 text-[#B45309] shrink-0" />
-                    <span>เข้าสู่ระบบพนักงาน · ใส่รหัสผ่านก่อนเข้างาน</span>
+                    <span>
+                      {attendanceEnabled
+                        ? 'เข้าสู่ระบบพนักงาน · ใส่รหัสผ่านก่อนเข้างาน'
+                        : 'เข้าสู่ระบบพนักงาน · ใส่รหัสผ่านก่อนแจ้งลาปฏิทิน'}
+                    </span>
                   </>
                 ) : authenticatedCaregiver ? (
                   <>
@@ -837,13 +911,18 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                       {authenticatedCaregiver.emoji}
                     </span>
                     <span>
-                      {authenticatedCaregiver.nickname} · หน้าแรกพนักงาน
+                      {authenticatedCaregiver.nickname} ·{' '}
+                      {attendanceEnabled ? 'หน้าแรกพนักงาน' : 'ปฏิทินแจ้งลาล่วงหน้า'}
                     </span>
                   </>
                 ) : (
                   <>
                     <Briefcase className="w-5 h-5 text-[#B45309] shrink-0" />
-                    <span>โหมดผู้ดูแล · ลงเวลาพี่เลี้ยง</span>
+                    <span>
+                      {attendanceEnabled
+                        ? 'โหมดผู้ดูแล · ลงเวลาพี่เลี้ยง'
+                        : 'โหมดผู้ดูแล · ปฏิทินแจ้งลาพนักงาน'}
+                    </span>
                   </>
                 )}
               </h2>
@@ -861,7 +940,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {isGateUnlocked && subView.kind === 'main' && onOpenOffHours && (
+            {isGateUnlocked && subView.kind === 'main' && attendanceEnabled && onOpenOffHours && (
               <button
                 type="button"
                 onClick={onOpenOffHours}
@@ -939,10 +1018,14 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   <KeyRound className="w-7 h-7" />
                 </div>
                 <h3 className="font-display font-bold text-lg @tablet:text-xl text-[#4A2511]">
-                  ใส่รหัสผ่าน (PIN) พนักงานก่อนเข้างาน
+                  {attendanceEnabled
+                    ? 'ใส่รหัสผ่าน (PIN) พนักงานก่อนเข้างาน'
+                    : 'ใส่รหัสผ่าน (PIN) พนักงานก่อนแจ้งลาปฏิทิน'}
                 </h3>
                 <p className="text-xs @tablet:text-sm text-[#7C4D33] leading-relaxed">
-                  กรอกรหัส PIN 4 หลักของพี่เลี้ยง เพื่อดูข้อมูลส่วนตัวรายบุคคล กดเข้า–ออกงาน แจ้งลา และดูสถานะเข้า–ออกงานกับวันลาที่อนุมัติแล้วของเพื่อนร่วมงานค่ะ
+                  {attendanceEnabled
+                    ? 'กรอกรหัส PIN 4 หลักของพี่เลี้ยง เพื่อดูข้อมูลส่วนตัวรายบุคคล กดเข้า–ออกงาน แจ้งลา และดูสถานะเข้า–ออกงานกับวันลาที่อนุมัติแล้วของเพื่อนร่วมงานค่ะ'
+                    : 'กรอกรหัส PIN 4 หลักของพี่เลี้ยง เพื่อเปิดปฏิทินแจ้งลาล่วงหน้า ตรวจสอบโควต้าวันลา และดูสถานะขึ้นเวรเข้างานอัตโนมัติค่ะ'}
                 </p>
               </div>
 
@@ -1493,99 +1576,146 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
           <>
             {/* Segmented Navigation Tabs */}
             <div className="px-4 @tablet:px-6 pt-3 pb-2 bg-white border-b border-[#FEF3C7] flex flex-col gap-2">
-              <div className="flex items-center gap-1 p-1 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl w-full overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('attendance')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeTab === 'attendance'
-                      ? 'bg-[#4A2511] text-white'
-                      : 'text-[#7C4D33] hover:text-[#4A2511]'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span>เข้า–ออกงานวันนี้</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('leave_advance')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeTab === 'leave_advance'
-                      ? 'bg-[#D97706] text-white'
-                      : 'text-[#92400E] hover:bg-[#FEF3C7]'
-                  }`}
-                >
-                  <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>แจ้งลาล่วงหน้า (30 วัน)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('schedule')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeTab === 'schedule'
-                      ? 'bg-[#4A2511] text-white'
-                      : 'text-[#7C4D33] hover:text-[#4A2511]'
-                  }`}
-                >
-                  <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                  <span>ตารางเวร</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('history')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeTab === 'history'
-                      ? 'bg-[#4A2511] text-white'
-                      : 'text-[#7C4D33] hover:text-[#4A2511]'
-                  }`}
-                >
-                  <History className="w-3.5 h-3.5 shrink-0" />
-                  <span>ประวัติเวลา</span>
-                  {(() => {
-                    const historyBadgeCount =
-                      !isAdminSession && authenticatedCaregiver
-                        ? caregiverLogs.filter((l) => l.caregiverId === authenticatedCaregiver.id).length
-                        : caregiverLogs.length;
-                    return historyBadgeCount > 0 ? (
-                      <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
-                          activeTab === 'history'
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#FDE68A] text-[#4A2511]'
-                        }`}
-                      >
-                        {historyBadgeCount}
-                      </span>
-                    ) : null;
-                  })()}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('action_perms')}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeTab === 'action_perms'
-                      ? 'bg-[#DB2777] text-white'
-                      : 'text-[#9D174D] hover:bg-[#FCE7F3]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span>สิทธิ์ปุ่มคำสั่ง</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C4D33] tabular-nums">
-                <div>
-                  เพื่อนที่กำลังเข้างานวันนี้:{' '}
-                  <strong className="text-[#0F766E] font-bold">
-                    {summary.onDutyList.length} คน
-                  </strong>
-                  {summary.readyToClockOutList.length > 0 && (
-                    <span className="text-[#047857] font-semibold">
-                      {' '}
-                      · ครบ 8 ชม. แล้ว {summary.readyToClockOutList.length} คน
-                    </span>
+              {attendanceEnabled ? (
+                <div className="flex items-center gap-1 p-1 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl w-full overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('attendance')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeTab === 'attendance'
+                        ? 'bg-[#4A2511] text-white'
+                        : 'text-[#7C4D33] hover:text-[#4A2511]'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span>เข้า–ออกงานวันนี้</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('leave_advance')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeTab === 'leave_advance'
+                        ? 'bg-[#D97706] text-white'
+                        : 'text-[#92400E] hover:bg-[#FEF3C7]'
+                    }`}
+                  >
+                    <CalendarCheck2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>แจ้งลาล่วงหน้า (30 วัน)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('schedule')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeTab === 'schedule'
+                        ? 'bg-[#4A2511] text-white'
+                        : 'text-[#7C4D33] hover:text-[#4A2511]'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                    <span>ตารางเวร</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('history')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeTab === 'history'
+                        ? 'bg-[#4A2511] text-white'
+                        : 'text-[#7C4D33] hover:text-[#4A2511]'
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5 shrink-0" />
+                    <span>ประวัติเวลา</span>
+                    {(() => {
+                      const historyBadgeCount =
+                        !isAdminSession && authenticatedCaregiver
+                          ? caregiverLogs.filter((l) => l.caregiverId === authenticatedCaregiver.id).length
+                          : caregiverLogs.length;
+                      return historyBadgeCount > 0 ? (
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+                            activeTab === 'history'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#FDE68A] text-[#4A2511]'
+                          }`}
+                        >
+                          {historyBadgeCount}
+                        </span>
+                      ) : null;
+                    })()}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('action_perms')}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activeTab === 'action_perms'
+                        ? 'bg-[#DB2777] text-white'
+                        : 'text-[#9D174D] hover:bg-[#FCE7F3]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>สิทธิ์ปุ่มคำสั่ง</span>
+                  </button>
+                  {canAccessDrivingOt && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('driving_ot')}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl font-display font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        activeTab === 'driving_ot'
+                          ? 'bg-[#D97706] text-white'
+                          : 'text-[#B45309] hover:bg-[#FEF3C7]'
+                      }`}
+                    >
+                      <Car className="w-3.5 h-3.5 shrink-0" />
+                      <span>OT ขับรถ</span>
+                      {activeOrPendingDrivingOtCount > 0 && (
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+                            activeTab === 'driving_ot'
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#FDE68A] text-[#4A2511]'
+                          }`}
+                        >
+                          {activeOrPendingDrivingOtCount}
+                        </span>
+                      )}
+                    </button>
                   )}
                 </div>
+              ) : (
+                <div className="flex items-center gap-2 px-3 py-2 bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl w-full">
+                  <CalendarCheck2 className="w-4 h-4 text-[#D97706] shrink-0" />
+                  <span className="font-display font-bold text-xs @tablet:text-sm text-[#4A2511]">
+                    แจ้งลาล่วงหน้าปฏิทิน (ปิดโหมดลงเวลาเข้า–ออกงาน · ขึ้นเวรอัตโนมัติ)
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#7C4D33] tabular-nums">
+                {attendanceEnabled ? (
+                  <div>
+                    เพื่อนที่กำลังเข้างานวันนี้:{' '}
+                    <strong className="text-[#0F766E] font-bold">
+                      {summary.onDutyList.length} คน
+                    </strong>
+                    {summary.readyToClockOutList.length > 0 && (
+                      <span className="text-[#047857] font-semibold">
+                        {' '}
+                        · ครบ 8 ชม. แล้ว {summary.readyToClockOutList.length} คน
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    ขึ้นเวรเข้างานอัตโนมัติวันนี้:{' '}
+                    <strong className="text-[#0F766E] font-bold">
+                      {summary.onDutyList.length} คน
+                    </strong>
+                    <span className="text-[#047857] font-medium">
+                      {' '}
+                      · ขึ้นเวรอัตโนมัติตามตารางเวร (ไม่ต้องกดเข้า–ออกงาน)
+                    </span>
+                  </div>
+                )}
                 {isAdminSession && pendingLeaveCount > 0 && (
                   <span className="text-[#C2410C] font-semibold">
                     มีใบลารออนุมัติ {pendingLeaveCount} รายการ
@@ -2725,6 +2855,57 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
               {/* ================= TAB 2: ADVANCE LEAVE FORM + BEAR CALENDAR (30-DAY QUOTA) ================= */}
               {activeTab === 'leave_advance' && (
                 <div className="space-y-4">
+                  {!attendanceEnabled && (
+                    <div className="rounded-2xl bg-[#F0FDFA] border-2 border-[#5EEAD4] p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-display font-bold text-xs @tablet:text-sm text-[#0F766E] flex items-center gap-1.5">
+                          <UserCheck className="w-4 h-4 shrink-0" />
+                          <span>
+                            สถานะขึ้นเวรเข้างานอัตโนมัติวันนี้ ({summary.onDutyList.length} คน)
+                          </span>
+                        </div>
+                        {summary.nightWatchCaregiver && (
+                          <span className="text-[11px] font-semibold text-[#B45309] inline-flex items-center gap-1">
+                            <Moon className="w-3.5 h-3.5 shrink-0" />
+                            ไนท์วอชคืนนี้: {summary.nightWatchCaregiver.nickname}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 @tablet:grid-cols-2 gap-2">
+                        {summary.statuses.map((st) => {
+                          const cg = st.caregiver;
+                          const shiftDef = st.authorizedShift
+                            ? CAREGIVER_SHIFTS[st.authorizedShift]
+                            : null;
+                          let badgeText = 'วันหยุดตามตาราง';
+                          let badgeClass = 'bg-white border-[#E2E8F0] text-[#64748B]';
+                          if (st.activeLeaveToday) {
+                            badgeText = `ลางาน (${getLeaveTypeLabel(st.activeLeaveToday.leaveType)})`;
+                            badgeClass = 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]';
+                          } else if (st.isAutoDuty && shiftDef) {
+                            badgeText = `ขึ้นเวรอัตโนมัติ · ${shiftDef.label} (${st.autoShiftStartLabel}–${st.autoShiftEndLabel} น.)`;
+                            badgeClass = 'bg-white border-[#99F6E4] text-[#0F766E]';
+                          }
+                          return (
+                            <div
+                              key={cg.id}
+                              className="rounded-xl bg-white/85 border border-[#CCFBF1] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-display font-bold text-[#4A2511] truncate">
+                                {cg.emoji} {cg.nickname}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-lg border font-semibold text-[11px] tabular-nums shrink-0 ${badgeClass}`}
+                              >
+                                {badgeText}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {isAdminSession && (
                     <div className="space-y-3">
                       <BearCaregiverCalendar
@@ -2736,7 +2917,11 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                         blockedDatesNote={settings.caregiverBlockedLeaveNote}
                         caregiverLogs={caregiverLogs}
                         caregiverLeaves={calendarVisibleLeaves}
-                        headerTitle="ปฏิทินน้องหมี · ตารางวันลาและเข้า–ออกงานทีม"
+                        headerTitle={
+                          attendanceEnabled
+                            ? 'ปฏิทินน้องหมี · ตารางวันลาและเข้า–ออกงานทีม'
+                            : 'ปฏิทินน้องหมี · ปฏิทินแจ้งลาทีม (โหมดขึ้นเวรอัตโนมัติ)'
+                        }
                         headerSubtitle="แตะวันที่ต้องการเพื่อดูวันลาของทีม"
                       />
                       <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FCD34D] p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -3215,17 +3400,51 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   permissions={permissions}
                   customActions={customActions}
                   adminPin={settings.adminPin}
+                  isHolidayMode={isHolidayMode}
                   preUnlockedBy={
                     isAdminSession ? 'แอดมิน' : authenticatedCaregiver?.nickname
                   }
                   onUpdatePermission={onUpdatePermission}
                   onUpdateCustomAction={onUpdateCustomAction}
                   onDeleteCustomAction={onDeleteCustomAction}
-                  onOpenAddCustomAction={() => setAddActionOpenInHub(true)}
+                  onOpenAddCustomAction={(zone) => {
+                    setAddActionZoneInHub(zone ?? (isHolidayMode ? 'holiday' : 'school'));
+                    setAddActionOpenInHub(true);
+                  }}
                   activeOffHoursCount={activeOffHoursCount}
                   onOpenOffHours={onOpenOffHours}
                 />
               )}
+
+              {/* ================= TAB: DRIVING OT (STRICT: พี่กิ๊ก, พี่กุ๊ก, พี่เหว่า ONLY) ================= */}
+              {activeTab === 'driving_ot' &&
+                canAccessDrivingOt &&
+                onStartDrivingOt &&
+                onArriveHomeDrivingOt &&
+                onReviewDrivingOtLog &&
+                onRequestDrivingOtRedemption &&
+                onReviewDrivingOtRedemption && (
+                  <DrivingOtSection
+                    drivingOtLogs={drivingOtLogs}
+                    drivingOtRedemptions={drivingOtRedemptions}
+                    clock={clock}
+                    isManager={isAdminSession}
+                    currentDriverId={
+                      authenticatedCaregiver?.id === 'cg-kik' ||
+                      authenticatedCaregiver?.id === 'cg-kuk'
+                        ? authenticatedCaregiver.id
+                        : undefined
+                    }
+                    reviewerLabel="พี่เหว่า (ผู้จัดการ)"
+                    onStartDriving={onStartDrivingOt}
+                    onArriveHome={onArriveHomeDrivingOt}
+                    onReviewDrivingLog={onReviewDrivingOtLog}
+                    onDeleteDrivingLog={onDeleteDrivingOtLog}
+                    onRequestRedemption={onRequestDrivingOtRedemption}
+                    onReviewRedemption={onReviewDrivingOtRedemption}
+                    onDeleteRedemption={onDeleteDrivingOtRedemption}
+                  />
+                )}
             </div>
           </>
         )}
@@ -3238,6 +3457,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
         caregivers={caregivers}
         adminPin={settings.adminPin}
         skipPinCheck
+        defaultZone={addActionZoneInHub}
         onClose={() => setAddActionOpenInHub(false)}
         onCreateAction={onAddCustomAction}
       />

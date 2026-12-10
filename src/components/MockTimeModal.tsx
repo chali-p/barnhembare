@@ -177,7 +177,6 @@ export const MockTimeModal: React.FC<MockTimeModalProps> = ({
                   const picked = new Date(y, m - 1, d, 12, 0, 0);
                   onUpdateSettings((prev) => ({
                     ...prev,
-                    dayMode: 'auto',
                     mockTime: {
                       ...prev.mockTime,
                       enabled: true,
@@ -284,7 +283,6 @@ export const MockTimeModal: React.FC<MockTimeModalProps> = ({
                   onClick={() =>
                     onUpdateSettings((prev) => ({
                       ...prev,
-                      dayMode: 'auto',
                       mockTime: {
                         ...prev.mockTime,
                         enabled: true,
@@ -314,7 +312,6 @@ export const MockTimeModal: React.FC<MockTimeModalProps> = ({
                   onClick={() =>
                     onUpdateSettings((prev) => ({
                       ...prev,
-                      dayMode: 'auto',
                       mockTime: {
                         enabled: true,
                         dateString: preset.dateString,

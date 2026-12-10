@@ -15,7 +15,7 @@ import {
 import { getLaundryScheduleForDate, getNextDayDateKey } from './laundrySchedule';
 import {
   ActiveScheduleContext,
-  BUILTIN_DEFAULT_TIME_WINDOWS,
+  BUILTIN_RULE_WINDOWS,
   EffectiveClock,
   getMemberTodayLogs,
   resolveBuiltInFineConfig,
@@ -264,7 +264,8 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
       state.caregivers,
       state.caregiverLogs,
       clock,
-      state.settings
+      state.settings,
+      state.caregiverLeaves
     );
 
     if (mentionedCaregiver) {
@@ -291,6 +292,14 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
         };
       }
 
+      if (st?.isAutoDuty && st.authorizedShift) {
+        const shiftDef = CAREGIVER_SHIFTS[st.authorizedShift];
+        return {
+          answer: `${mentionedCaregiver.nickname} ขึ้นเวรเข้างานอัตโนมัติวันนี้อยู่จ้า! (${shiftDef.label} · ${st.autoShiftStartLabel}–${st.autoShiftEndLabel} น.) · วันหยุดประจำสัปดาห์: ${offDays || 'ไม่มี'} · เวรไนท์วอช: ${nightDays}`,
+          sourceLabel: 'สถานะขึ้นเวรอัตโนมัติ',
+        };
+      }
+
       const todayShiftText = st?.scheduledShift
         ? `วันนี้ตามตารางคือ ${CAREGIVER_SHIFTS[st.scheduledShift].label} (${CAREGIVER_SHIFTS[st.scheduledShift].timeRange})`
         : 'วันนี้เป็นวันหยุดประจำสัปดาห์';
@@ -312,12 +321,15 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
     const onDutyText =
       cgSummary.onDutyList.length > 0
         ? `ตอนนี้พี่เลี้ยงที่กำลังเข้างานอยู่คือ ${cgSummary.onDutyList
-            .map(
-              (s) =>
-                `${s.caregiver.nickname} (${CAREGIVER_SHIFTS[s.activeLog!.shiftCode].label} · เข้า ${s.activeLog!.clockInTime} น.${
+            .map((s) => {
+              if (s.activeLog) {
+                return `${s.caregiver.nickname} (${CAREGIVER_SHIFTS[s.activeLog.shiftCode].label} · เข้า ${s.activeLog.clockInTime} น.${
                   s.canClockOut ? ' · ครบ 8 ชม.แล้ว' : ` · ออกได้ ${s.unlockClockOutTimeLabel} น.`
-                })`
-            )
+                })`;
+              }
+              const shiftLabel = s.authorizedShift ? CAREGIVER_SHIFTS[s.authorizedShift].label : 'ขึ้นเวร';
+              return `${s.caregiver.nickname} (${shiftLabel} · ขึ้นเวรอัตโนมัติ ${s.autoShiftStartLabel ?? '-'}–${s.autoShiftEndLabel ?? '-'} น.)`;
+            })
             .join(', ')}`
         : 'ตอนนี้ยังไม่มีพี่เลี้ยงกดเข้างานจ้า';
 
@@ -700,19 +712,25 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
       'go_school_senior',
       state.permissions['go_school_senior']
     );
-    const juniorEnd =
-      state.permissions['go_school_junior']?.customEndTime ||
-      BUILTIN_DEFAULT_TIME_WINDOWS.go_school_junior.endTime;
-    const seniorEnd =
-      state.permissions['go_school_senior']?.customEndTime ||
-      BUILTIN_DEFAULT_TIME_WINDOWS.go_school_senior.endTime;
+    const breakfastRule =
+      state.permissions['breakfast']?.customTimeWindowLabel ||
+      BUILTIN_RULE_WINDOWS.breakfast?.ruleLabel ||
+      '06:30 – 06:40 น.';
+    const juniorRule =
+      state.permissions['go_school_junior']?.customTimeWindowLabel ||
+      BUILTIN_RULE_WINDOWS.go_school_junior?.ruleLabel ||
+      '06:45 – 07:01 น.';
+    const seniorRule =
+      state.permissions['go_school_senior']?.customTimeWindowLabel ||
+      BUILTIN_RULE_WINDOWS.go_school_senior?.ruleLabel ||
+      '07:10 – 07:21 น.';
 
     const formatSchoolRule = (fine: ReturnType<typeof resolveBuiltInFineConfig>) => {
       if (!fine.enabled || fine.penaltyType === 'none') return 'ไม่ปรับสาย';
       if (fine.penaltyType === 'free_day') {
         return `เริ่มหักวันฟรีเดย์ตั้งแต่ ${fine.startTime} น. (ไม่หักเงิน)`;
       }
-      return `เริ่มปรับตั้งแต่ ${fine.startTime} น. (${fine.perMinute} บ./นาที เพดาน ${fine.cap || 'ไม่จำกัด'} บ.)`;
+      return `เริ่มปรับตั้งแต่ ${fine.startTime} น. (${fine.perMinute} บ./นาที สูงสุด ${fine.cap || 'ไม่จำกัด'} บ.)`;
     };
 
     if (includesAny(norm, ['ค่าปรับ', 'ค้าง', 'ใครสาย', 'ปรับ'])) {
@@ -723,7 +741,7 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
     }
 
     return {
-      answer: `ตารางเช้าวันไปโรงเรียน: กินข้าวเช้า 06:30–06:40 น. · เด็กเล็กไปโรงเรียน 06:45–${juniorEnd} น. (${formatSchoolRule(juniorFine)}) · เด็กโตไปโรงเรียน 07:10–${seniorEnd} น. (${formatSchoolRule(seniorFine)}) · กลับบ้านเก็บมือถือไม่เกิน 15:00–18:30 น. จ้า`,
+      answer: `ตารางวันไปโรงเรียน: เด็กเล็กกินข้าวเช้า (${breakfastRule}) · เด็กเล็กไปโรงเรียน (${juniorRule} · ${formatSchoolRule(juniorFine)}) · เด็กโตไปโรงเรียน (${seniorRule} · ${formatSchoolRule(seniorFine)}) · กลับบ้าน + เก็บมือถือ (15:00 – 18:30 น.) จ้า`,
       sourceLabel: 'ตารางไปโรงเรียน',
     };
   }
@@ -732,7 +750,7 @@ export function answerQuickQuestion(rawQuery: string, ctx: QuickQaContext): Quic
   if (includesAny(norm, ['การ์ตูน', 'ตรวจชุด', 'รีดผ้า', 'อาบน้ำ'])) {
     return {
       answer:
-        'วันจันทร์–พฤหัสบดี ตรวจชุด + ขอรับมือถือเวลาไม่เกิน 18:30–21:00 น. และลงชื่อดูการ์ตูน (19:45–20:00 น.) สำหรับพี่โตและน้องเล็กจ้า · วันศุกร์หรืองดตรวจชุดก่อนวันหยุด รับมือถือได้เลย 18:15–20:00 น. · ส่วนวันอาทิตย์รีดผ้า อาบน้ำ ตรวจชุด 18:15–20:20 น. นะ',
+        'ตรวจชุด + ขอรับมือถือ (จ.–พฤ.) เวลา 18:30–21:00 น. · ลงทะเบียนดูการ์ตูน 19:45–20:00 น. · ขอรับมือถือ (วันศุกร์) 18:15–20:00 น. · เตรียมชุด + ขอรับมือถือ (วันหยุดสุดสัปดาห์) 18:15–21:00 น. จ้า',
       sourceLabel: 'ตารางช่วงเย็น',
     };
   }

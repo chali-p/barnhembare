@@ -328,7 +328,7 @@ export function getCaregiverReplacementInfo(
   caregiverLeaves: CaregiverLeaveRequest[]
 ): { shiftCode: CaregiverShiftCode; replacingNickname: string } | null {
   for (const lv of caregiverLeaves) {
-    if (lv.status === 'cancelled') continue;
+    if (lv.status !== 'approved' && lv.status !== 'admin_recorded') continue;
     if (!lv.dates.includes(dateKey)) continue;
     if (lv.replacementCaregiverId !== caregiverId) continue;
     const replacedShift = getScheduledShiftForCaregiver(lv.caregiverId, daySchedule);
@@ -377,7 +377,11 @@ export interface CaregiverLiveStatus {
   activeLog: CaregiverShiftLog | null;
   completedLogsToday: CaregiverShiftLog[];
   hasCompletedToday: boolean;
-  // When activeLog exists:
+  // Auto-duty when attendance clock-in/out mode is turned OFF:
+  isAutoDuty: boolean;
+  autoShiftStartLabel: string | null;
+  autoShiftEndLabel: string | null;
+  // When activeLog exists (or auto-duty active):
   elapsedMs: number;
   remainingMs: number;
   progressPercent: number;
@@ -409,6 +413,7 @@ export function evaluateCaregiverStatuses(
   effectiveNowMs: number;
 } {
   const effectiveNowMs = getEffectiveTimestampMs(clock);
+  const attendanceEnabled = settings.caregiverAttendanceEnabled !== false;
   const holidayWeekday = isSchoolHolidayForCaregivers(clock, settings);
   const daySchedule = getEffectiveDaySchedule(
     clock.dayOfWeek,
@@ -418,12 +423,15 @@ export function evaluateCaregiverStatuses(
 
   const statuses: CaregiverLiveStatus[] = caregivers.map((caregiver) => {
     const scheduledShift = getScheduledShiftForCaregiver(caregiver.id, daySchedule);
-    const replacementInfo = scheduledShift
-      ? null
-      : getCaregiverReplacementInfo(caregiver.id, clock.dateKey, daySchedule, caregiverLeaves);
+    const replacementInfo = getCaregiverReplacementInfo(
+      caregiver.id,
+      clock.dateKey,
+      daySchedule,
+      caregiverLeaves
+    );
     const replacementShift = replacementInfo?.shiftCode ?? null;
     const replacingNickname = replacementInfo?.replacingNickname ?? null;
-    const authorizedShift = scheduledShift ?? replacementShift;
+    const authorizedShift = replacementShift ?? scheduledShift;
 
     const activeLeaveToday =
       caregiverLeaves.find(
@@ -436,11 +444,12 @@ export function evaluateCaregiverStatuses(
     const isOffToday = daySchedule.offIds.includes(caregiver.id);
     const isNightWatchTonight = daySchedule.nightWatchId === caregiver.id;
 
-    // Most recent active 'on_duty' log for this caregiver
-    const activeLog =
+    // Most recent active 'on_duty' log for this caregiver (ignored when attendance mode is OFF)
+    const rawActiveLog =
       caregiverLogs.find(
         (l) => l.caregiverId === caregiver.id && l.status === 'on_duty'
       ) ?? null;
+    const activeLog = attendanceEnabled ? rawActiveLog : null;
 
     const completedLogsToday = caregiverLogs.filter(
       (l) =>
@@ -449,20 +458,6 @@ export function evaluateCaregiverStatuses(
         l.dateKey === clock.dateKey
     );
     const hasCompletedToday = completedLogsToday.length > 0;
-
-    let elapsedMs = 0;
-    let remainingMs = 0;
-    let progressPercent = 0;
-    let canClockOut = false;
-    let unlockClockOutTimeLabel: string | null = null;
-
-    if (activeLog) {
-      elapsedMs = Math.max(0, effectiveNowMs - activeLog.clockInMs);
-      remainingMs = Math.max(0, activeLog.unlockClockOutMs - effectiveNowMs);
-      progressPercent = Math.min(100, Math.round((elapsedMs / CAREGIVER_SHIFT_DURATION_MS) * 100));
-      canClockOut = effectiveNowMs >= activeLog.unlockClockOutMs;
-      unlockClockOutTimeLabel = formatTimeFromMs(activeLog.unlockClockOutMs);
-    }
 
     const isEarlyUnlockedToday = isCaregiverEarlyUnlockedForDate(
       caregiver.id,
@@ -476,21 +471,67 @@ export function evaluateCaregiverStatuses(
     let clockInOpensAtLabel: string | null = null;
     let clockInEndsAtLabel: string | null = null;
     let isWithinScheduledShiftNow = false;
+    let autoShiftStartLabel: string | null = null;
+    let autoShiftEndLabel: string | null = null;
+    let shiftWin: { openAtMs: number; startMs: number; endMs: number } | null = null;
 
     if (authorizedShift) {
-      const win = getShiftWindowMsForDate(clock.dateKey, authorizedShift);
-      clockInOpensAtLabel = formatTimeFromMs(win.openAtMs);
-      clockInEndsAtLabel = formatTimeFromMs(win.endMs);
-      clockInBeforeOpen = !isEarlyUnlockedToday && effectiveNowMs < win.openAtMs;
-      clockInAfterEnd = effectiveNowMs > win.endMs;
+      shiftWin = getShiftWindowMsForDate(clock.dateKey, authorizedShift);
+      autoShiftStartLabel = formatTimeFromMs(shiftWin.startMs);
+      autoShiftEndLabel = formatTimeFromMs(shiftWin.endMs);
+      clockInOpensAtLabel = formatTimeFromMs(shiftWin.openAtMs);
+      clockInEndsAtLabel = autoShiftEndLabel;
+      clockInBeforeOpen = !isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs;
+      clockInAfterEnd = effectiveNowMs > shiftWin.endMs;
       clockInWindowOpen =
+        attendanceEnabled &&
         !activeLeaveToday &&
         !activeLog &&
         !hasCompletedToday &&
-        (isEarlyUnlockedToday || effectiveNowMs >= win.openAtMs) &&
-        effectiveNowMs <= win.endMs;
+        (isEarlyUnlockedToday || effectiveNowMs >= shiftWin.openAtMs) &&
+        effectiveNowMs <= shiftWin.endMs;
       isWithinScheduledShiftNow =
-        !activeLeaveToday && effectiveNowMs >= win.startMs && effectiveNowMs <= win.endMs;
+        !activeLeaveToday &&
+        effectiveNowMs >= shiftWin.startMs &&
+        effectiveNowMs <= shiftWin.endMs;
+    }
+
+    const isAutoDuty =
+      !attendanceEnabled &&
+      Boolean(authorizedShift) &&
+      !activeLeaveToday;
+
+    let elapsedMs = 0;
+    let remainingMs = 0;
+    let progressPercent = 0;
+    let canClockOut = false;
+    let unlockClockOutTimeLabel: string | null = null;
+
+    if (activeLog) {
+      elapsedMs = Math.max(0, effectiveNowMs - activeLog.clockInMs);
+      remainingMs = Math.max(0, activeLog.unlockClockOutMs - effectiveNowMs);
+      progressPercent = Math.min(100, Math.round((elapsedMs / CAREGIVER_SHIFT_DURATION_MS) * 100));
+      canClockOut = effectiveNowMs >= activeLog.unlockClockOutMs;
+      unlockClockOutTimeLabel = formatTimeFromMs(activeLog.unlockClockOutMs);
+    } else if (isAutoDuty && shiftWin) {
+      unlockClockOutTimeLabel = autoShiftEndLabel;
+      if (effectiveNowMs >= shiftWin.startMs) {
+        elapsedMs = Math.min(
+          CAREGIVER_SHIFT_DURATION_MS,
+          Math.max(0, effectiveNowMs - shiftWin.startMs)
+        );
+        remainingMs = Math.max(0, shiftWin.endMs - effectiveNowMs);
+        progressPercent = Math.min(
+          100,
+          Math.round((elapsedMs / CAREGIVER_SHIFT_DURATION_MS) * 100)
+        );
+        canClockOut = effectiveNowMs >= shiftWin.endMs;
+      } else {
+        elapsedMs = 0;
+        remainingMs = CAREGIVER_SHIFT_DURATION_MS;
+        progressPercent = 0;
+        canClockOut = false;
+      }
     }
 
     return {
@@ -505,6 +546,9 @@ export function evaluateCaregiverStatuses(
       activeLog,
       completedLogsToday,
       hasCompletedToday,
+      isAutoDuty,
+      autoShiftStartLabel,
+      autoShiftEndLabel,
       elapsedMs,
       remainingMs,
       progressPercent,
@@ -520,7 +564,7 @@ export function evaluateCaregiverStatuses(
     };
   });
 
-  const onDutyList = statuses.filter((s) => s.activeLog !== null);
+  const onDutyList = statuses.filter((s) => s.activeLog !== null || s.isAutoDuty);
   const readyToClockOutList = onDutyList.filter((s) => s.canClockOut);
   const scheduledNowIds = statuses
     .filter((s) => s.isWithinScheduledShiftNow)

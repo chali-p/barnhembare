@@ -91,6 +91,7 @@ service cloud.firestore {
           'cameraFrameStyle',
           'festivalThemeOverride',
           'caregiverWeekendSchoolDay',
+          'caregiverAttendanceEnabled',
           'caregiverRequirePin',
           'caregiverRequireCamera',
           'caregiverEarlyUnlockDateKey',
@@ -107,7 +108,7 @@ service cloud.firestore {
           'mockTimeMinute',
           'updatedAt'
         ])
-        && data.dayMode in ['auto', 'normal', 'holiday']
+        && data.dayMode in ['auto', 'normal', 'holiday', 'school']
         && data.holidaySubMode in ['with_caretaker', 'no_caretaker', 'last_night']
         && data.autoHolidayHasCaretaker is bool
         && isValidTimeHHMM(data.schoolJuniorCutoff)
@@ -130,6 +131,7 @@ service cloud.firestore {
           'christmas'
         ])
         && data.caregiverWeekendSchoolDay is bool
+        && isOptionalBool(data, 'caregiverAttendanceEnabled')
         && data.caregiverRequirePin is bool
         && isOptionalBool(data, 'caregiverRequireCamera')
         && isOptionalString(data, 'caregiverEarlyUnlockDateKey', 10)
@@ -412,6 +414,7 @@ service cloud.firestore {
           'customFineStartTime',
           'customFinePerMinute',
           'customFineCap',
+          'enabled',
           'updatedAt'
         ])
         && data.actionId == actionId
@@ -435,6 +438,7 @@ service cloud.firestore {
         && (!('customFineStartTime' in data) || isValidTimeHHMM(data.customFineStartTime))
         && (!('customFinePerMinute' in data) || (data.customFinePerMinute is number && data.customFinePerMinute >= 1 && data.customFinePerMinute <= 500))
         && (!('customFineCap' in data) || (data.customFineCap is number && data.customFineCap >= 0 && data.customFineCap <= 5000))
+        && isOptionalBool(data, 'enabled')
         && data.updatedAt is timestamp;
     }
 
@@ -465,6 +469,7 @@ service cloud.firestore {
           'fineStartTime',
           'finePerMinute',
           'fineCap',
+          'enabled',
           'updatedAt'
         ])
         && data.id == actionId
@@ -482,6 +487,7 @@ service cloud.firestore {
         && (!('fineStartTime' in data) || isValidTimeHHMM(data.fineStartTime))
         && (!('finePerMinute' in data) || (data.finePerMinute is number && data.finePerMinute >= 1 && data.finePerMinute <= 500))
         && (!('fineCap' in data) || (data.fineCap is number && data.fineCap >= 0 && data.fineCap <= 5000))
+        && isOptionalBool(data, 'enabled')
         && data.updatedAt is timestamp;
     }
 
@@ -714,6 +720,109 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDrivingOtLog(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'driverId',
+          'driverName',
+          'destination',
+          'dateKey',
+          'startTime',
+          'startMs',
+          'status',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'driverId',
+          'driverName',
+          'destination',
+          'note',
+          'dateKey',
+          'startTime',
+          'startMs',
+          'endTime',
+          'endMs',
+          'durationMinutes',
+          'hoursNet',
+          'status',
+          'reviewedBy',
+          'reviewedAtIso',
+          'reviewNote',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.driverId in ['cg-kik', 'cg-kuk']
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 40
+        && data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 160
+        && isOptionalString(data, 'note', 240)
+        && isValidDateKey(data.dateKey)
+        && isValidTimeHHMM(data.startTime)
+        && data.startMs is number && data.startMs > 0
+        && isOptionalString(data, 'endTime', 8)
+        && (!('endMs' in data) || (data.endMs is number && data.endMs >= 0))
+        && (!('durationMinutes' in data) || (data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 2880))
+        && (!('hoursNet' in data) || (data.hoursNet is number && data.hoursNet >= 0 && data.hoursNet <= 48))
+        && data.status in ['driving', 'pending', 'approved', 'rejected']
+        && isOptionalString(data, 'reviewedBy', 60)
+        && isOptionalString(data, 'reviewedAtIso', 40)
+        && isOptionalString(data, 'reviewNote', 200)
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDrivingOtRedemption(data, redemptionId) {
+      return data.keys().hasAll([
+          'id',
+          'driverId',
+          'driverName',
+          'leaveDate',
+          'daysRequested',
+          'hoursDeducted',
+          'status',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'driverId',
+          'driverName',
+          'leaveDate',
+          'daysRequested',
+          'hoursDeducted',
+          'reason',
+          'status',
+          'reviewedBy',
+          'reviewedAtIso',
+          'reviewNote',
+          'createdAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == redemptionId
+        && isValidId(data.id)
+        && data.driverId in ['cg-kik', 'cg-kuk']
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 40
+        && isValidDateKey(data.leaveDate)
+        && data.daysRequested is number && data.daysRequested >= 1 && data.daysRequested <= 30
+        && data.hoursDeducted is number && data.hoursDeducted >= 8 && data.hoursDeducted <= 240
+        && isOptionalString(data, 'reason', 240)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isOptionalString(data, 'reviewedBy', 60)
+        && isOptionalString(data, 'reviewedAtIso', 40)
+        && isOptionalString(data, 'reviewNote', 200)
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Admin Allowlist Collection
     // -------------------------------------------------------------------------
@@ -749,6 +858,7 @@ service cloud.firestore {
             'cameraFrameStyle',
             'festivalThemeOverride',
             'caregiverWeekendSchoolDay',
+            'caregiverAttendanceEnabled',
             'caregiverRequirePin',
             'caregiverRequireCamera',
             'caregiverEarlyUnlockDateKey',
@@ -950,6 +1060,7 @@ service cloud.firestore {
               'customFineStartTime',
               'customFinePerMinute',
               'customFineCap',
+              'enabled',
               'updatedAt'
             ])
           );
@@ -984,6 +1095,7 @@ service cloud.firestore {
               'fineStartTime',
               'finePerMinute',
               'fineCap',
+              'enabled',
               'updatedAt'
             ])
           );
@@ -1125,6 +1237,85 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly(['sheetSynced', 'updatedAt'])
           );
         allow delete: if isHouseWorkspace(householdId) && isValidId(summaryId);
+      }
+
+      match /drivingOtLogs/{logId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(logId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(logId)
+          && isValidDrivingOtLog(incoming(), logId)
+          && incoming().status == 'driving'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(logId)
+          && isValidDrivingOtLog(incoming(), logId)
+          && incoming().id == existing().id
+          && incoming().driverId == existing().driverId
+          && incoming().startMs == existing().startMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || (
+              existing().status == 'driving'
+              && incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'endTime',
+                'endMs',
+                'durationMinutes',
+                'hoursNet',
+                'note',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().status in ['approved', 'rejected']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'reviewedBy',
+                'reviewedAtIso',
+                'reviewNote',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(logId);
+      }
+
+      match /drivingOtRedemptions/{redemptionId} {
+        allow get: if isHouseWorkspace(householdId) && isValidId(redemptionId);
+        allow list: if isHouseWorkspace(householdId);
+        allow create: if isHouseWorkspace(householdId)
+          && isValidId(redemptionId)
+          && isValidDrivingOtRedemption(incoming(), redemptionId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isHouseWorkspace(householdId)
+          && isValidId(redemptionId)
+          && isValidDrivingOtRedemption(incoming(), redemptionId)
+          && incoming().id == existing().id
+          && incoming().driverId == existing().driverId
+          && incoming().leaveDate == existing().leaveDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isVerifiedAdmin()
+            || (
+              incoming().status in ['approved', 'rejected']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'reviewedBy',
+                'reviewedAtIso',
+                'reviewNote',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isHouseWorkspace(householdId) && isValidId(redemptionId);
       }
     }
   }

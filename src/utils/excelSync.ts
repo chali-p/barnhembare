@@ -527,7 +527,10 @@ export async function parseExcelFile(file: File): Promise<ParsedExcelImport> {
       const key = String(row['คีย์ตั้งค่า'] ?? row['key'] ?? '').trim();
       const val = String(row['ค่า'] ?? row['value'] ?? '').trim();
       if (!key || !val) return;
-      if (key === 'dayMode' && (val === 'auto' || val === 'normal' || val === 'holiday')) {
+      if (
+        key === 'dayMode' &&
+        (val === 'auto' || val === 'normal' || val === 'holiday' || val === 'school')
+      ) {
         patch.dayMode = val as DayMode;
       } else if (
         key === 'holidaySubMode' &&
@@ -752,6 +755,8 @@ export function applyParsedExcelImport(
     offHoursLogs: current.offHoursLogs,
     offHoursOtps: current.offHoursOtps,
     offHoursSummaries: current.offHoursSummaries,
+    drivingOtLogs: current.drivingOtLogs,
+    drivingOtRedemptions: current.drivingOtRedemptions,
     settings: nextSettings,
   };
 }
