@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CalendarClock,
+  CalendarDays,
   Camera,
   Car,
   Check,
   Clock,
+  Coins,
   Copy,
   Dices,
   Download,
@@ -34,6 +36,7 @@ import {
   ActionId,
   ActionPenaltyType,
   ActionPermission,
+  ActionScheduleDayKey,
   AppSettings,
   AppStateData,
   BirthdayCakeDesign,
@@ -93,6 +96,8 @@ import {
   classifyActionSettingsZones,
   customActionToDefinition,
   EffectiveClock,
+  getActionSchoolPeriod,
+  getBuiltInDefaultDayRuleNote,
   getHolidayBannerInfo,
   isBuiltInActionEnabled,
   isCustomActionEnabled,
@@ -100,10 +105,15 @@ import {
   pad2,
   resolveActionDefinition,
   resolveActionPenaltyType,
+  resolveActiveScheduleMode,
   resolveBuiltInFineConfig,
+  sanitizeActionScheduleDays,
+  SCHOOL_PERIOD_GROUPS,
+  SchoolTimePeriod,
   THAI_DAY_SHORT,
 } from '../utils/scheduleEngine';
 import { ActionFineSelector } from './ActionFineSelector';
+import { ActionScheduleDaysSelector } from './ActionScheduleDaysSelector';
 import { AddCustomActionModal } from './AddCustomActionModal';
 import { AdminCaregiverTab } from './AdminCaregiverTab';
 import { AdminLineCameraTab } from './AdminLineCameraTab';
@@ -348,6 +358,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editActionTimeWindowLabel, setEditActionTimeWindowLabel] = useState('');
   const [editActionScheduleType, setEditActionScheduleType] =
     useState<CustomActionScheduleType>('everyday');
+  const [editActionScheduleDays, setEditActionScheduleDays] = useState<
+    ActionScheduleDayKey[] | undefined
+  >(undefined);
   const [editActionFineEnabled, setEditActionFineEnabled] = useState(false);
   const [editActionPenaltyType, setEditActionPenaltyType] = useState<ActionPenaltyType>('none');
   const [editActionFineStartTime, setEditActionFineStartTime] = useState('07:21');
@@ -355,12 +368,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editActionFineCap, setEditActionFineCap] = useState(0);
   const [editActionError, setEditActionError] = useState('');
   const isHolidayMode = useMemo(() => isEffectiveHolidayMode(clock, settings), [clock, settings]);
-  const [actionZoneFilter, setActionZoneFilter] = useState<ActionSettingsZone>(
-    isHolidayMode ? 'holiday' : 'school'
-  );
+  const activeScheduleMode = useMemo(() => resolveActiveScheduleMode(settings), [settings]);
+  const [actionZoneFilter, setActionZoneFilter] = useState<ActionSettingsZone>(activeScheduleMode);
+  const [schoolPeriodFilter, setSchoolPeriodFilter] = useState<SchoolTimePeriod | 'all'>('all');
   useEffect(() => {
-    setActionZoneFilter(isHolidayMode ? 'holiday' : 'school');
-  }, [isHolidayMode]);
+    setActionZoneFilter(activeScheduleMode);
+  }, [activeScheduleMode]);
   const [previewPhotoLog, setPreviewPhotoLog] = useState<CheckInLog | null>(null);
   const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null);
 
@@ -869,6 +882,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const grouped: Record<ActionSettingsZone, ActionDefinition[]> = {
       school: [],
       holiday: [],
+      weekend: [],
     };
     for (const def of allActionDefinitions) {
       const zones = classifyActionSettingsZones(
@@ -882,6 +896,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     return grouped;
   }, [allActionDefinitions, customActionMap, permissions]);
+
+  const schoolGroupedSections = useMemo(() => {
+    const order: SchoolTimePeriod[] = ['morning', 'evening', 'night'];
+    const sections: {
+      id: SchoolTimePeriod | 'always';
+      emoji: string;
+      label: string;
+      timeHint: string;
+      items: ActionDefinition[];
+    }[] = order.map((periodId) => ({
+      id: periodId,
+      emoji: SCHOOL_PERIOD_GROUPS[periodId].emoji,
+      label: SCHOOL_PERIOD_GROUPS[periodId].label,
+      timeHint: SCHOOL_PERIOD_GROUPS[periodId].timeHint,
+      items: [],
+    }));
+    const alwaysItems: ActionDefinition[] = [];
+
+    for (const def of actionsByZone.school) {
+      const ca = def.isCustom ? customActionMap.get(def.id) : undefined;
+      const p = getActionSchoolPeriod(def, ca);
+      if (p === 'always') {
+        alwaysItems.push(def);
+      } else {
+        const target = sections.find((s) => s.id === p);
+        if (target) target.items.push(def);
+      }
+    }
+    if (alwaysItems.length > 0) {
+      sections.push({
+        id: 'always',
+        emoji: '✨',
+        label: 'ปุ่มเพิ่มเติมที่แสดงตลอด 24 ชม.',
+        timeHint: 'แสดงทุกช่วงเวลา',
+        items: alwaysItems,
+      });
+    }
+    return sections;
+  }, [actionsByZone.school, customActionMap]);
 
   const isActionEnabled = (def: ActionDefinition): boolean => {
     if (def.isCustom) {
@@ -921,6 +974,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setEditActionStartTime(ca.startTime);
       setEditActionEndTime(ca.endTime);
       setEditActionScheduleType(ca.scheduleType);
+      setEditActionScheduleDays(sanitizeActionScheduleDays(ca.scheduleDays));
       setEditActionTimeWindowLabel('');
       const resolvedCustomPenalty = resolveActionPenaltyType(ca.fineEnabled, ca.penaltyType);
       setEditActionPenaltyType(resolvedCustomPenalty);
@@ -942,9 +996,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setEditActionStartTime(perm?.customStartTime || defaultTimes.startTime);
       setEditActionEndTime(perm?.customEndTime || defaultTimes.endTime);
       setEditActionTimeWindowLabel(
-        perm?.customTimeWindowLabel || ACTION_CATALOG[builtInId].timeWindowLabel
+        perm?.customTimeWindowLabel ||
+          def.ruleWindowLabel ||
+          ACTION_CATALOG[builtInId].timeWindowLabel
       );
       setEditActionScheduleType('everyday');
+      setEditActionScheduleDays(sanitizeActionScheduleDays(perm?.customScheduleDays));
       setEditActionPenaltyType(resolvedFine.penaltyType);
       setEditActionFineEnabled(resolvedFine.enabled);
       setEditActionFineStartTime(resolvedFine.startTime);
@@ -966,6 +1023,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const fineStart = editActionFineStartTime.trim();
     const finePerMin = Math.min(500, Math.max(1, Math.round(editActionFinePerMinute || 5)));
     const fineCap = Math.min(5000, Math.max(0, Math.round(editActionFineCap || 0)));
+    const cleanScheduleDays = sanitizeActionScheduleDays(editActionScheduleDays);
 
     if (!trimmedLabel) {
       setEditActionError('กรุณากรอกชื่อปุ่มคำสั่ง');
@@ -991,7 +1049,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         startTime: start,
         endTime: end,
         scheduleType: editActionScheduleType,
-        scheduleDays: undefined,
+        scheduleDays: cleanScheduleDays,
         fineEnabled: hasPenalty,
         penaltyType: editActionPenaltyType,
         fineStartTime: fineStart,
@@ -1029,7 +1087,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         customStartTime: timesChanged ? start : undefined,
         customEndTime: timesChanged ? end : undefined,
         customTimeWindowLabel: autoTimeLabel,
-        customScheduleDays: undefined,
+        customScheduleDays: cleanScheduleDays,
         customFineEnabled: fineChanged ? hasPenalty : undefined,
         customPenaltyType: fineChanged ? editActionPenaltyType : undefined,
         customFineStartTime: fineChanged ? fineStart : undefined,
@@ -2071,205 +2129,152 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               )}
             </div>
 
-            {/* Mode Switcher Bar: ONLY วันไปโรงเรียน vs วันหยุด */}
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-white border-2 border-[#FCE7F3]">
-              <div className="flex flex-wrap items-center gap-1.5">
+            {/* Mode Switcher Capsule matching Kid Zone: วันไปโรงเรียน · วันหยุด · วันหยุดสุดสัปดาห์ */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 p-2 rounded-2xl bg-white border-2 border-[#B7E4CE]">
+              <div
+                role="group"
+                aria-label="เลือกโหมดปุ่มคำสั่ง"
+                className="inline-flex flex-wrap items-center p-1 rounded-full bg-[#E6F4ED] border border-[#B7E4CE] gap-0.5"
+              >
                 {ACTION_SETTINGS_ZONE_LIST.map((zoneMeta) => {
                   const zoneDefs = actionsByZone[zoneMeta.id];
                   const enabledCount = zoneDefs.filter(isActionEnabled).length;
                   const active = actionZoneFilter === zoneMeta.id;
-                  const activeClass =
-                    zoneMeta.id === 'school'
-                      ? 'bg-[#059669] text-white shadow-xs'
-                      : 'bg-[#EA580C] text-white shadow-xs';
                   return (
                     <button
                       key={zoneMeta.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setActionZoneFilter(zoneMeta.id)}
-                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs @tablet:text-sm font-display font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        active ? activeClass : 'text-[#7C4D33] hover:bg-[#FDF2F8]'
+                      className={`min-h-[34px] px-3 @tablet:px-4 py-1.5 rounded-full text-xs @tablet:text-[13px] font-display inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
+                          : 'bg-[#E6F4ED] text-[#0E5A44]/75 hover:text-[#0E5A44] font-semibold'
                       }`}
                     >
-                      <span>{zoneMeta.emoji}</span>
                       <span>{zoneMeta.shortLabel}</span>
-                      <span className="opacity-85 font-mono text-xs">
+                      <span className="opacity-85 font-mono text-[11px]">
                         ({enabledCount}/{zoneDefs.length})
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <span
-                className={`px-3 py-1 rounded-xl text-xs font-display font-semibold border ${
-                  isHolidayMode
-                    ? 'bg-[#FFF7ED] border-[#FED7AA] text-[#9A3412]'
-                    : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                }`}
-              >
-                {isHolidayMode ? 'โหมดปัจจุบัน: วันหยุด' : 'โหมดปัจจุบัน: วันไปโรงเรียน'}
+              <span className="px-3 py-1 rounded-xl text-xs font-display font-semibold border bg-[#E8F8F0] border-[#B7E4CE] text-[#0E5A44]">
+                {activeScheduleMode === 'weekend'
+                  ? 'โหมดปัจจุบัน: วันหยุดสุดสัปดาห์'
+                  : activeScheduleMode === 'holiday'
+                  ? 'โหมดปัจจุบัน: วันหยุด'
+                  : 'โหมดปัจจุบัน: วันไปโรงเรียน'}
               </span>
             </div>
 
-            {/* Selected Zone ONLY: วันไปโรงเรียน OR วันหยุด */}
-            <div className="space-y-5">
-              {ACTION_SETTINGS_ZONE_LIST.filter((zoneMeta) => zoneMeta.id === actionZoneFilter).map(
-                (zoneMeta) => {
-                  const zoneDefs = actionsByZone[zoneMeta.id];
-                  const enabledCount = zoneDefs.filter(isActionEnabled).length;
-                  const containerTheme =
-                    zoneMeta.id === 'school'
-                      ? 'bg-[#ECFDF5]/65 border-[#A7F3D0]'
-                      : 'bg-[#FFF7ED]/75 border-[#FED7AA]';
-                  const badgeTheme =
-                    zoneMeta.id === 'school'
-                      ? 'bg-[#059669] text-white'
-                      : 'bg-[#EA580C] text-white';
-                  const titleColor =
-                    zoneMeta.id === 'school' ? 'text-[#065F46]' : 'text-[#9A3412]';
+            {/* Selected Zone ONLY matching Kid Zone */}
+            {(() => {
+              const zoneMeta =
+                ACTION_SETTINGS_ZONE_LIST.find((z) => z.id === actionZoneFilter) ??
+                ACTION_SETTINGS_ZONE_LIST[0];
+              const zoneDefs = actionsByZone[zoneMeta.id];
+              const enabledCount = zoneDefs.filter(isActionEnabled).length;
 
-                  return (
+              const renderAdminActionCard = (def: ActionDefinition) => {
+                const actionId = def.id;
+                const perm = getPermissionOrDefault(actionId);
+                const isEnabled = isActionEnabled(def);
+                const ruleDisplayTime = def.ruleWindowLabel || def.timeWindowLabel;
+                const daySummaryLabel = def.scheduleDaysLabel
+                  ? def.scheduleDaysLabel
+                  : actionId === 'friday_phone'
+                  ? 'เฉพาะวันศุกร์'
+                  : zoneMeta.id === 'school'
+                  ? 'ตามโหมดวันไปโรงเรียน'
+                  : zoneMeta.id === 'weekend'
+                  ? 'ตามโหมดวันหยุดสุดสัปดาห์'
+                  : 'ตามโหมดวันหยุด';
+
+                const fineSummaryLabel = def.fineConfig?.enabled
+                  ? def.fineConfig.penaltyType === 'free_day'
+                    ? `หักฟรีเดย์ตั้งแต่ ${def.fineConfig.startTime} น.`
+                    : `ปรับ ${def.fineConfig.perMinute} บ./นาที ตั้งแต่ ${def.fineConfig.startTime} น.${
+                        def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''
+                      }`
+                  : 'ไม่มีค่าปรับสาย';
+
+                return (
+                  <div
+                    key={actionId}
+                    className={`border-2 rounded-3xl overflow-hidden flex flex-col transition-all ${
+                      !isEnabled
+                        ? 'bg-slate-50 border-slate-200 opacity-80'
+                        : 'bg-white border-[#B7E4CE] shadow-[0_6px_18px_rgba(14,90,68,0.06)]'
+                    }`}
+                  >
+                    {/* Kid-Zone Style Header */}
                     <div
-                      key={zoneMeta.id}
-                      className={`rounded-3xl border-2 p-4 @tablet:p-5 space-y-4 ${containerTheme}`}
+                      className={`px-4 py-3.5 border-b flex flex-wrap items-start justify-between gap-2.5 ${
+                        !isEnabled
+                          ? 'bg-slate-100 border-slate-200 text-slate-600'
+                          : 'bg-[#E8F8F0] border-[#B7E4CE] text-[#1D2D26]'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-black/5">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isEnabled}
+                            aria-label={`${isEnabled ? 'ปิด' : 'เปิด'}ใช้งานปุ่ม ${def.shortLabel}`}
+                            onClick={() => handleToggleActionEnabled(def)}
+                            className={`min-h-[28px] px-2.5 py-0.5 rounded-xl border text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                              isEnabled
+                                ? 'bg-[#0E5A44] border-[#0E5A44] text-white hover:opacity-90'
+                                : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
                             <span
-                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs @tablet:text-sm font-display font-bold ${badgeTheme}`}
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                                isEnabled
+                                  ? 'bg-white border-white text-[#0E5A44]'
+                                  : 'bg-white border-slate-400'
+                              }`}
                             >
-                              <span>{zoneMeta.emoji}</span>
-                              <span>{zoneMeta.title}</span>
+                              {isEnabled && <Check className="w-2.5 h-2.5" />}
                             </span>
-                            <span className={`text-xs font-mono font-bold ${titleColor}`}>
-                              เปิดอยู่ {enabledCount} / {zoneDefs.length} ปุ่ม
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#7C4D33] mt-1">{zoneMeta.subtitle}</p>
+                            <span>{isEnabled ? 'เปิดใช้งาน' : 'ปิดปุ่ม'}</span>
+                          </button>
+                          <h3 className="font-display font-bold text-base text-[#1D2D26]">
+                            {def.label}
+                          </h3>
                         </div>
+                        <p className="text-xs font-semibold text-[#0E5A44] tabular-nums">
+                          เวลากติกา: {ruleDisplayTime}
+                          {def.isCustom ? ' · ปุ่มสร้างเพิ่ม' : ''}
+                        </p>
+                        {def.description && (
+                          <p className="text-[11px] text-[#52645B] leading-snug">
+                            {def.description}
+                          </p>
+                        )}
                       </div>
 
-                      {zoneDefs.length === 0 ? (
-                        <div className="rounded-2xl bg-white/80 border border-dashed border-[#FBCFE8] py-8 text-center text-xs text-[#7C4D33]">
-                          ยังไม่มีปุ่มคำสั่งในหมวด{zoneMeta.shortLabel}
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 @desktop:grid-cols-2 gap-4">
-                          {zoneDefs.map((def) => {
-                            const actionId = def.id;
-                            const perm = getPermissionOrDefault(actionId);
-                            const isEnabled = isActionEnabled(def);
-
-                            return (
-                              <div
-                                key={actionId}
-                                className={`border-2 rounded-3xl p-4 @tablet:p-5 space-y-4 transition-all ${
-                                  !isEnabled
-                                    ? 'bg-[#F8FAFC] border-[#CBD5E1] opacity-75'
-                                    : def.isCustom
-                                    ? 'bg-white border-[#F9A8D4]'
-                                    : 'bg-white border-[#FCE7F3]'
-                                }`}
-                              >
-                        <div className="flex flex-wrap items-start justify-between gap-2.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={isEnabled}
-                                aria-label={`${isEnabled ? 'ปิด' : 'เปิด'}ใช้งานปุ่ม ${def.shortLabel}`}
-                                onClick={() => handleToggleActionEnabled(def)}
-                                className={`min-h-[28px] px-2.5 py-0.5 rounded-lg border text-xs font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
-                                  isEnabled
-                                    ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#047857] hover:bg-[#D1FAE5]'
-                                    : 'bg-[#F1F5F9] border-[#CBD5E1] text-[#64748B] hover:bg-[#E2E8F0]'
-                                }`}
-                              >
-                                <span
-                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                                    isEnabled
-                                      ? 'bg-[#059669] border-[#059669] text-white'
-                                      : 'bg-white border-[#94A3B8]'
-                                  }`}
-                                >
-                                  {isEnabled && <Check className="w-2.5 h-2.5" />}
-                                </span>
-                                <span>{isEnabled ? 'เปิดใช้งาน' : 'ปิดปุ่ม'}</span>
-                              </button>
-                              <h3 className="font-display font-bold text-base text-[#4A2511]">
-                                {def.label}
-                              </h3>
-                            </div>
-                            <p className="text-xs font-medium text-[#DB2777] mt-1 tabular-nums">
-                              {def.isCustom ? 'ปุ่มที่สร้างเพิ่ม · ' : ''}
-                              {def.timeWindowLabel}
-                            </p>
-                            {def.fineConfig?.enabled &&
-                              (def.fineConfig.penaltyType === 'free_day' ? (
-                                <p className="text-[11px] font-semibold text-[#BE123C] mt-0.5 tabular-nums">
-                                  หักวันฟรีเดย์ตั้งแต่ {def.fineConfig.startTime} น. (ไม่หักเงิน)
-                                </p>
-                              ) : (
-                                <p className="text-[11px] font-semibold text-[#B45309] mt-0.5 tabular-nums">
-                                  ปรับเงินตั้งแต่ {def.fineConfig.startTime} น. · {def.fineConfig.perMinute}{' '}
-                                  บ./นาที
-                                  {def.fineConfig.cap > 0 ? ` (เพดาน ${def.fineConfig.cap} บ.)` : ''}
-                                </p>
-                              ))}
-                            {def.description && (
-                              <p className="text-[11px] text-[#7C4D33] mt-0.5 leading-snug">
-                                {def.description}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Edit Button + Mode Toggle + Optional Delete for Custom Action */}
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                editingActionId === actionId
-                                  ? cancelEditAction()
-                                  : startEditAction(def)
-                              }
-                          aria-label={`แก้ไขรายละเอียดและเวลาของ ${def.shortLabel}`}
-                          title="แก้ไขข้อความและเวลา"
-                          className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
                             editingActionId === actionId
-                              ? 'bg-[#DB2777] border-[#DB2777] text-white'
-                              : 'bg-[#FFFBEB] hover:bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]'
+                              ? cancelEditAction()
+                              : startEditAction(def)
+                          }
+                          aria-label={`แก้ไขรายละเอียดและเวลาของ ${def.shortLabel}`}
+                          className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-display font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                            editingActionId === actionId
+                              ? 'bg-[#0E5A44] border-[#0E5A44] text-white'
+                              : 'bg-white hover:bg-[#FFFBEB] border-[#B7E4CE] text-[#0E5A44]'
                           }`}
                         >
                           <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                          <span>แก้ไข</span>
+                          <span>แก้ไขเวลา/วัน/โทษ</span>
                         </button>
-
-                        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#FDF2F8] border border-[#FCE7F3]">
-                          <button
-                            type="button"
-                            onClick={() => switchPermissionMode(actionId, 'team')}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                              perm.mode === 'team'
-                                ? 'bg-[#F472B6] text-white'
-                                : 'text-[#7C4D33]'
-                            }`}
-                          >
-                            ตามทีม
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => switchPermissionMode(actionId, 'individual')}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                              perm.mode === 'individual'
-                                ? 'bg-[#F472B6] text-white'
-                                : 'text-[#7C4D33]'
-                            }`}
-                          >
-                            รายบุคคล
-                          </button>
-                        </div>
 
                         {def.isCustom &&
                           (confirmDeleteActionId === actionId ? (
@@ -2287,7 +2292,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteActionId(null)}
-                                className="min-h-[34px] px-2 rounded-xl bg-[#FDF2F8] text-[#7C4D33] text-xs font-semibold cursor-pointer"
+                                className="min-h-[34px] px-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-xs font-semibold cursor-pointer"
                               >
                                 ยกเลิก
                               </button>
@@ -2297,7 +2302,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteActionId(actionId)}
                               aria-label={`ลบปุ่ม ${def.shortLabel}`}
-                              className="min-h-[36px] min-w-[36px] rounded-xl bg-[#FFF1F2] hover:bg-[#FFE4E6] text-[#BE123C] flex items-center justify-center cursor-pointer"
+                              className="min-h-[34px] min-w-[34px] rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-[#BE123C] flex items-center justify-center cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2305,319 +2310,502 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                     </div>
 
-                    {/* Inline Edit Panel for Title, Description & Active Time Window */}
-                    {editingActionId === actionId && (
-                      <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-xs text-[#92400E] inline-flex items-center gap-1.5">
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>แก้ไขรายละเอียดข้อความและช่วงเวลา</span>
-                          </span>
-                          {!def.isCustom &&
-                            (perm.customLabel ||
-                              perm.customDescription ||
-                              perm.customStartTime ||
-                              perm.customEndTime ||
-                              perm.customTimeWindowLabel ||
-                              perm.customFineEnabled !== undefined ||
-                              perm.customPenaltyType !== undefined ||
-                              perm.customFineStartTime ||
-                              perm.customFinePerMinute !== undefined ||
-                              perm.customFineCap !== undefined) && (
-                              <button
-                                type="button"
-                                onClick={() => resetBuiltInAction(actionId as BuiltInActionId)}
-                                className="text-[11px] font-semibold text-[#9D174D] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>คืนค่าเริ่มต้น</span>
-                              </button>
-                            )}
-                        </div>
-
-                        <div className="space-y-2.5">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                              ชื่อปุ่มคำสั่ง
-                            </label>
-                            <input
-                              type="text"
-                              value={editActionLabel}
-                              onChange={(e) => setEditActionLabel(e.target.value)}
-                              maxLength={def.isCustom ? 80 : 100}
-                              placeholder="ระบุชื่อปุ่มคำสั่ง"
-                              className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs @tablet:text-sm text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                              รายละเอียด / ข้อความอธิบาย
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={editActionDescription}
-                              onChange={(e) => setEditActionDescription(e.target.value)}
-                              maxLength={def.isCustom ? 160 : 200}
-                              placeholder="ระบุรายละเอียดข้อความที่จะแสดงบนปุ่ม"
-                              className="w-full px-3 py-2 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6] resize-none"
-                            />
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div>
-                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                เวลาเริ่มเปิดปุ่ม
-                              </label>
-                              <input
-                                type="time"
-                                value={editActionStartTime}
-                                onChange={(e) => {
-                                  const nextStart = e.target.value;
-                                  setEditActionStartTime(nextStart);
-                                  if (!def.isCustom && nextStart && editActionEndTime) {
-                                    setEditActionTimeWindowLabel(
-                                      `${nextStart}–${editActionEndTime} น.`
-                                    );
-                                  }
-                                }}
-                                className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                เวลาปิดปุ่ม
-                              </label>
-                              <input
-                                type="time"
-                                value={editActionEndTime}
-                                onChange={(e) => {
-                                  const nextEnd = e.target.value;
-                                  setEditActionEndTime(nextEnd);
-                                  if (!def.isCustom && editActionStartTime && nextEnd) {
-                                    setEditActionTimeWindowLabel(
-                                      `${editActionStartTime}–${nextEnd} น.`
-                                    );
-                                  }
-                                }}
-                                className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#FBCFE8] font-mono text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
-                              />
-                            </div>
-                          </div>
-
-                          <ActionFineSelector
-                            enabled={editActionFineEnabled}
-                            penaltyType={editActionPenaltyType}
-                            fineStartTime={editActionFineStartTime}
-                            perMinute={editActionFinePerMinute}
-                            cap={editActionFineCap}
-                            buttonStartTime={editActionStartTime}
-                            buttonEndTime={editActionEndTime}
-                            isAlwaysAvailable={def.isCustom && editActionScheduleType === 'always'}
-                            onChange={(next) => {
-                              setEditActionFineEnabled(next.enabled);
-                              setEditActionPenaltyType(next.penaltyType);
-                              setEditActionFineStartTime(next.fineStartTime);
-                              setEditActionFinePerMinute(next.perMinute);
-                              setEditActionFineCap(next.cap);
-                            }}
-                          />
-
-                          {def.isCustom ? (
-                            <div>
-                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                โหมดวันที่เปิดใช้
-                              </label>
-                              <select
-                                value={editActionScheduleType}
-                                onChange={(e) =>
-                                  setEditActionScheduleType(
-                                    e.target.value as CustomActionScheduleType
-                                  )
-                                }
-                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
-                              >
-                                <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
-                                <option value="weekends_holidays">🏖️ เฉพาะวันหยุด</option>
-                                <option value="everyday">ทั้งวันไปโรงเรียนและวันหยุด (ตามเวลาที่กำหนด)</option>
-                                <option value="always">แสดงตลอด 24 ชม. (ทุกวัน)</option>
-                              </select>
-                            </div>
+                    <div className="p-4 space-y-3 bg-white flex-1">
+                      {/* Quick Day + Penalty Summary Badges */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            editingActionId === actionId
+                              ? cancelEditAction()
+                              : startEditAction(def)
+                          }
+                          className="px-2.5 py-1 rounded-xl bg-[#F4FBF7] hover:bg-[#E6F4ED] border border-[#B7E4CE] text-[11px] font-display font-semibold text-[#0E5A44] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <CalendarDays className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                          <span>วัน: {daySummaryLabel}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            editingActionId === actionId
+                              ? cancelEditAction()
+                              : startEditAction(def)
+                          }
+                          className={`px-2.5 py-1 rounded-xl border text-[11px] font-display font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            def.fineConfig?.enabled
+                              ? def.fineConfig.penaltyType === 'free_day'
+                                ? 'bg-[#FFF1F2] hover:bg-[#FFE4E6] border-[#FDA4AF] text-[#9F1239]'
+                                : 'bg-[#FFFBEB] hover:bg-[#FEF3C7] border-[#FCD34D] text-[#92400E]'
+                              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {def.fineConfig?.enabled && def.fineConfig.penaltyType === 'free_day' ? (
+                            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                           ) : (
+                            <Coins className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>ลงโทษ: {fineSummaryLabel}</span>
+                        </button>
+                      </div>
+
+                      {/* Inline Edit Panel */}
+                      {editingActionId === actionId && (
+                        <div className="rounded-2xl bg-[#F4FBF7] border-2 border-[#6EE7B7] p-3.5 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-display font-bold text-xs text-[#0E5A44] inline-flex items-center gap-1.5">
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>ตั้งค่าเวลา · เลือกวัน · เลือกบทลงโทษ</span>
+                            </span>
+                            {!def.isCustom &&
+                              (perm.customLabel ||
+                                perm.customDescription ||
+                                perm.customStartTime ||
+                                perm.customEndTime ||
+                                perm.customTimeWindowLabel ||
+                                perm.customScheduleDays ||
+                                perm.customFineEnabled !== undefined ||
+                                perm.customPenaltyType !== undefined ||
+                                perm.customFineStartTime ||
+                                perm.customFinePerMinute !== undefined ||
+                                perm.customFineCap !== undefined) && (
+                                <button
+                                  type="button"
+                                  onClick={() => resetBuiltInAction(actionId as BuiltInActionId)}
+                                  className="text-[11px] font-semibold text-[#9D174D] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>คืนค่าเริ่มต้น</span>
+                                </button>
+                              )}
+                          </div>
+
+                          <div className="space-y-2.5">
                             <div>
-                              <label className="block text-[11px] font-semibold text-[#7C4D33] mb-1">
-                                ข้อความแสดงช่วงเวลา (ปรับแต่งข้อความได้)
+                              <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                ชื่อปุ่มคำสั่ง
                               </label>
                               <input
                                 type="text"
-                                value={editActionTimeWindowLabel}
-                                onChange={(e) => setEditActionTimeWindowLabel(e.target.value)}
-                                maxLength={80}
-                                placeholder="เช่น ไม่เกิน 18:30–21:00 น."
-                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#FBCFE8] text-xs text-[#4A2511] focus:outline-none focus:border-[#F472B6]"
+                                value={editActionLabel}
+                                onChange={(e) => setEditActionLabel(e.target.value)}
+                                maxLength={def.isCustom ? 80 : 100}
+                                placeholder="ระบุชื่อปุ่มคำสั่ง"
+                                className="w-full h-10 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs @tablet:text-sm text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
                               />
                             </div>
-                          )}
 
-                          {editActionError && (
-                            <p className="text-xs font-semibold text-[#BE123C]">
-                              {editActionError}
-                            </p>
-                          )}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                รายละเอียด / ข้อความอธิบาย
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={editActionDescription}
+                                onChange={(e) => setEditActionDescription(e.target.value)}
+                                maxLength={def.isCustom ? 160 : 200}
+                                placeholder="ระบุรายละเอียดข้อความที่จะแสดงบนปุ่ม"
+                                className="w-full px-3 py-2 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44] resize-none"
+                              />
+                            </div>
 
-                          <div className="flex items-center justify-end gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={cancelEditAction}
-                              className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-[#FDF2F8] border border-[#FCE7F3] text-xs font-semibold text-[#7C4D33] cursor-pointer"
-                            >
-                              ยกเลิก
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => saveEditAction(def)}
-                              className="min-h-[38px] px-4 rounded-xl bg-[#F472B6] hover:bg-[#EC4899] text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>บันทึกการแก้ไข</span>
-                            </button>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                  เวลาเปิดระบบให้กด
+                                </label>
+                                <input
+                                  type="time"
+                                  value={editActionStartTime}
+                                  onChange={(e) => {
+                                    const nextStart = e.target.value;
+                                    setEditActionStartTime(nextStart);
+                                    if (!def.isCustom && nextStart && editActionEndTime) {
+                                      setEditActionTimeWindowLabel(
+                                        `${nextStart}–${editActionEndTime} น.`
+                                      );
+                                    }
+                                  }}
+                                  className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                  เวลาปิดระบบปุ่ม
+                                </label>
+                                <input
+                                  type="time"
+                                  value={editActionEndTime}
+                                  onChange={(e) => {
+                                    const nextEnd = e.target.value;
+                                    setEditActionEndTime(nextEnd);
+                                    if (!def.isCustom && editActionStartTime && nextEnd) {
+                                      setEditActionTimeWindowLabel(
+                                        `${editActionStartTime}–${nextEnd} น.`
+                                      );
+                                    }
+                                  }}
+                                  className="w-full h-10 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                                />
+                              </div>
+                            </div>
+
+                            <ActionScheduleDaysSelector
+                              scheduleDays={editActionScheduleDays}
+                              defaultNote={
+                                def.isCustom
+                                  ? 'แสดงตามโหมดวันที่เลือกด้านล่าง'
+                                  : getBuiltInDefaultDayRuleNote(actionId as BuiltInActionId)
+                              }
+                              onChange={setEditActionScheduleDays}
+                            />
+
+                            <ActionFineSelector
+                              enabled={editActionFineEnabled}
+                              penaltyType={editActionPenaltyType}
+                              fineStartTime={editActionFineStartTime}
+                              perMinute={editActionFinePerMinute}
+                              cap={editActionFineCap}
+                              buttonStartTime={editActionStartTime}
+                              buttonEndTime={editActionEndTime}
+                              isAlwaysAvailable={def.isCustom && editActionScheduleType === 'always'}
+                              onChange={(next) => {
+                                setEditActionFineEnabled(next.enabled);
+                                setEditActionPenaltyType(next.penaltyType);
+                                setEditActionFineStartTime(next.fineStartTime);
+                                setEditActionFinePerMinute(next.perMinute);
+                                setEditActionFineCap(next.cap);
+                              }}
+                            />
+
+                            {def.isCustom ? (
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                  โหมดวันที่เปิดใช้
+                                </label>
+                                <select
+                                  value={editActionScheduleType}
+                                  onChange={(e) =>
+                                    setEditActionScheduleType(
+                                      e.target.value as CustomActionScheduleType
+                                    )
+                                  }
+                                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                                >
+                                  <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
+                                  <option value="weekends_holidays">
+                                    🏖️ เฉพาะวันหยุด / วันหยุดสุดสัปดาห์
+                                  </option>
+                                  <option value="everyday">
+                                    ทั้งวันไปโรงเรียนและวันหยุด (ตามเวลาที่กำหนด)
+                                  </option>
+                                  <option value="always">แสดงตลอด 24 ชม. (ทุกวัน)</option>
+                                </select>
+                              </div>
+                            ) : (
+                              <div>
+                                <label className="block text-[11px] font-semibold text-[#33413A] mb-1">
+                                  ข้อความเวลากติกาที่แสดงบนปุ่มเด็ก
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editActionTimeWindowLabel}
+                                  onChange={(e) => setEditActionTimeWindowLabel(e.target.value)}
+                                  maxLength={80}
+                                  placeholder="เช่น 18:30 – 21:00 น."
+                                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                                />
+                              </div>
+                            )}
+
+                            {editActionError && (
+                              <p className="text-xs font-semibold text-[#BE123C]">
+                                {editActionError}
+                              </p>
+                            )}
+
+                            <div className="flex items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={cancelEditAction}
+                                className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-slate-50 border border-[#B7E4CE] text-xs font-semibold text-[#33413A] cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveEditAction(def)}
+                                className="min-h-[38px] px-4 rounded-xl bg-[#0E5A44] hover:opacity-95 text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>บันทึกการแก้ไข</span>
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Verification Method Toggle: Admin authorizes Camera per Action Button */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A]">
-                      <span className="text-[11px] font-display font-semibold text-[#7C4D33] inline-flex items-center gap-1">
-                        <Camera className="w-3.5 h-3.5 text-[#DB2777]" />
-                        <span>วิธียืนยัน:</span>
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-white border border-[#FBCFE8]">
-                        {(
-                          [
-                            { id: 'no_pin', label: 'กดชื่อ/NO-PIN', Icon: UserCheck },
-                            { id: 'pin', label: 'กดชื่อ/PIN', Icon: KeyRound },
-                            { id: 'both', label: 'ชื่อ + กล้อง', Icon: Sparkles },
-                            { id: 'camera', label: 'กล้องเท่านั้น', Icon: Camera },
-                          ] as {
-                            id: VerificationMode;
-                            label: string;
-                            Icon: React.ComponentType<{ className?: string }>;
-                          }[]
-                        ).map(({ id, label, Icon }) => {
-                          const currentVerif: VerificationMode = perm.verificationMode ?? 'pin';
-                          const active = currentVerif === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() =>
-                                onUpdatePermission(actionId, {
-                                  ...perm,
-                                  verificationMode: id,
-                                })
-                              }
-                              className={`min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-                                active
-                                  ? 'bg-[#F472B6] text-white'
-                                  : 'text-[#7C4D33] hover:text-[#4A2511]'
-                              }`}
-                            >
-                              <Icon className="w-3 h-3 shrink-0" />
-                              <span>{label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {perm.mode === 'team' ? (
-                      <div className="grid grid-cols-3 gap-2">
-                        {TEAM_ORDER.map((teamId) => {
-                          const checked = perm.allowedTeams.includes(teamId);
-                          return (
-                            <button
-                              key={teamId}
-                              type="button"
-                              onClick={() => togglePermissionTeam(actionId, teamId)}
-                              className={`min-h-[44px] px-2.5 @tablet:px-3 py-2 rounded-2xl border-2 text-xs @tablet:text-sm font-display font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                                checked
-                                  ? 'bg-[#FDF2F8] border-[#F472B6] text-[#9D174D]'
-                                  : 'bg-white border-[#FCE7F3] text-[#7C4D33]'
-                              }`}
-                            >
-                              {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
-                              <span>{TEAM_META[teamId].shortName}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-[#7C4D33]">
-                            เลือกเฉพาะน้องที่มีสิทธิ์กดปุ่มนี้ ({perm.allowedMemberIds.length}/{members.length} คน)
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdatePermission(actionId, {
-                                  ...perm,
-                                  mode: 'individual',
-                                  allowedMemberIds: members.map((m) => m.id),
-                                })
-                              }
-                              className="text-xs font-semibold text-[#DB2777] hover:underline cursor-pointer"
-                            >
-                              เลือกทุกคน
-                            </button>
-                            <span className="text-[#F9A8D4]" aria-hidden="true">·</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdatePermission(actionId, {
-                                  ...perm,
-                                  mode: 'individual',
-                                  allowedMemberIds: [],
-                                })
-                              }
-                              className="text-xs font-semibold text-[#7C4D33] hover:underline cursor-pointer"
-                            >
-                              ล้างทั้งหมด
-                            </button>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-3 @tablet:grid-cols-4 gap-1.5">
-                          {members.map((kid) => {
-                            const checked = perm.allowedMemberIds.includes(kid.id);
+                      {/* Verification Method Toggle */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#F4FBF7] border border-[#B7E4CE]">
+                        <span className="text-[11px] font-display font-semibold text-[#0E5A44] inline-flex items-center gap-1">
+                          <Camera className="w-3.5 h-3.5 text-[#059669]" />
+                          <span>วิธียืนยัน:</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-white border border-[#B7E4CE]">
+                          {(
+                            [
+                              { id: 'no_pin', label: 'กดชื่อ/NO-PIN', Icon: UserCheck },
+                              { id: 'pin', label: 'กดชื่อ/PIN', Icon: KeyRound },
+                              { id: 'both', label: 'ชื่อ + กล้อง', Icon: Sparkles },
+                              { id: 'camera', label: 'กล้องเท่านั้น', Icon: Camera },
+                            ] as {
+                              id: VerificationMode;
+                              label: string;
+                              Icon: React.ComponentType<{ className?: string }>;
+                            }[]
+                          ).map(({ id, label, Icon }) => {
+                            const currentVerif: VerificationMode = perm.verificationMode ?? 'pin';
+                            const active = currentVerif === id;
                             return (
                               <button
-                                key={kid.id}
+                                key={id}
                                 type="button"
-                                onClick={() => togglePermissionMember(actionId, kid.id)}
-                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                                  checked
-                                    ? 'bg-[#F472B6] border-[#F472B6] text-white'
-                                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#7C4D33]'
+                                onClick={() =>
+                                  onUpdatePermission(actionId, {
+                                    ...perm,
+                                    verificationMode: id,
+                                  })
+                                }
+                                className={`min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-[#0E5A44] text-white'
+                                    : 'text-[#52645B] hover:text-[#0E5A44]'
                                 }`}
                               >
-                                <span className="truncate">{kid.nickname}</span>
+                                <Icon className="w-3 h-3 shrink-0" />
+                                <span>{label}</span>
                               </button>
                             );
                           })}
                         </div>
                       </div>
-                    )}
+
+                      {/* Member / Team Selection */}
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-display font-bold text-[#1D2D26]">
+                            เลือกชื่อคนกดปุ่มนี้:
+                          </span>
+                          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#E6F4ED] border border-[#B7E4CE]">
+                            <button
+                              type="button"
+                              onClick={() => switchPermissionMode(actionId, 'team')}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                                perm.mode === 'team'
+                                  ? 'bg-[#0E5A44] text-white'
+                                  : 'text-[#0E5A44]/80'
+                              }`}
+                            >
+                              ตามทีม
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => switchPermissionMode(actionId, 'individual')}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                                perm.mode === 'individual'
+                                  ? 'bg-[#0E5A44] text-white'
+                                  : 'text-[#0E5A44]/80'
+                              }`}
+                            >
+                              เลือกชื่อรายบุคคล
+                            </button>
                           </div>
-                        );
-                      })}
+                        </div>
+
+                        {perm.mode === 'team' ? (
+                          <div className="grid grid-cols-3 gap-2">
+                            {TEAM_ORDER.map((teamId) => {
+                              const checked = perm.allowedTeams.includes(teamId);
+                              return (
+                                <button
+                                  key={teamId}
+                                  type="button"
+                                  onClick={() => togglePermissionTeam(actionId, teamId)}
+                                  className={`min-h-[40px] px-2.5 @tablet:px-3 py-1.5 rounded-2xl border-2 text-xs @tablet:text-sm font-display font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                                    checked
+                                      ? 'bg-[#E8F8F0] border-[#0E5A44] text-[#0E5A44]'
+                                      : 'bg-white border-slate-200 text-slate-500 hover:border-[#B7E4CE]'
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                  <span>{TEAM_META[teamId].shortName}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] text-[#52645B]">
+                                เลือกเฉพาะน้องที่มีสิทธิ์กด ({perm.allowedMemberIds.length}/
+                                {members.length} คน)
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdatePermission(actionId, {
+                                      ...perm,
+                                      mode: 'individual',
+                                      allowedMemberIds: members.map((m) => m.id),
+                                    })
+                                  }
+                                  className="text-xs font-semibold text-[#0E5A44] hover:underline cursor-pointer"
+                                >
+                                  เลือกทุกคน
+                                </button>
+                                <span className="text-[#B7E4CE]" aria-hidden="true">
+                                  ·
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdatePermission(actionId, {
+                                      ...perm,
+                                      mode: 'individual',
+                                      allowedMemberIds: [],
+                                    })
+                                  }
+                                  className="text-xs font-semibold text-[#52645B] hover:underline cursor-pointer"
+                                >
+                                  ล้างทั้งหมด
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-3 @tablet:grid-cols-4 gap-1.5">
+                              {members.map((kid) => {
+                                const checked = perm.allowedMemberIds.includes(kid.id);
+                                return (
+                                  <button
+                                    key={kid.id}
+                                    type="button"
+                                    onClick={() => togglePermissionMember(actionId, kid.id)}
+                                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                                      checked
+                                        ? 'bg-[#0E5A44] border-[#0E5A44] text-white'
+                                        : 'bg-[#F4FBF7] border-[#B7E4CE] text-[#1D2D26] hover:bg-[#E6F4ED]'
+                                    }`}
+                                  >
+                                    <span className="truncate">
+                                      {checked ? '✓ ' : ''}
+                                      {kid.nickname}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                      )}
                   </div>
                 );
-              })}
-            </div>
+              };
+
+              return (
+                <div className="rounded-3xl border-2 border-[#B7E4CE] bg-[#F4FBF7] p-4 @tablet:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#B7E4CE]/70">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs @tablet:text-sm font-display font-bold bg-[#0E5A44] text-white">
+                          <span>{zoneMeta.emoji}</span>
+                          <span>{zoneMeta.title}</span>
+                        </span>
+                        <span className="text-xs font-mono font-bold text-[#0E5A44]">
+                          เปิดอยู่ {enabledCount} / {zoneDefs.length} ปุ่ม
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#52645B] mt-1">{zoneMeta.subtitle}</p>
+                    </div>
+
+                    {zoneMeta.id === 'school' && (
+                      <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-[#E6F4ED] border border-[#B7E4CE] gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSchoolPeriodFilter('all')}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-display font-semibold cursor-pointer transition-colors ${
+                            schoolPeriodFilter === 'all'
+                              ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
+                              : 'text-[#0E5A44]/80 hover:text-[#0E5A44]'
+                          }`}
+                        >
+                          ทั้งหมด ({actionsByZone.school.length})
+                        </button>
+                        {(['morning', 'evening', 'night'] as SchoolTimePeriod[]).map((periodId) => {
+                          const meta = SCHOOL_PERIOD_GROUPS[periodId];
+                          const count =
+                            schoolGroupedSections.find((s) => s.id === periodId)?.items.length ?? 0;
+                          const active = schoolPeriodFilter === periodId;
+                          return (
+                            <button
+                              key={periodId}
+                              type="button"
+                              onClick={() => setSchoolPeriodFilter(periodId)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-display font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
+                                  : 'text-[#0E5A44]/80 hover:text-[#0E5A44]'
+                              }`}
+                            >
+                              {meta.emoji} {meta.label} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {zoneDefs.length === 0 ? (
+                    <div className="rounded-2xl bg-white border border-dashed border-[#B7E4CE] py-8 text-center text-xs text-[#52645B]">
+                      ยังไม่มีปุ่มคำสั่งในหมวด{zoneMeta.shortLabel}
+                    </div>
+                  ) : zoneMeta.id === 'school' ? (
+                    <div className="space-y-5">
+                      {schoolGroupedSections
+                        .filter(
+                          (sec) =>
+                            sec.items.length > 0 &&
+                            (schoolPeriodFilter === 'all' ||
+                              sec.id === schoolPeriodFilter ||
+                              sec.id === 'always')
+                        )
+                        .map((sec) => (
+                          <div key={sec.id} className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                              <div className="inline-flex items-center gap-2 text-xs @tablet:text-sm font-display font-bold text-[#0E5A44]">
+                                <span>{sec.emoji}</span>
+                                <span>
+                                  {sec.label} ({sec.items.length} ปุ่ม)
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-medium text-[#52645B] tabular-nums">
+                                เวลากติกา: {sec.timeHint}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 @desktop:grid-cols-2 gap-4">
+                              {sec.items.map(renderAdminActionCard)}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 @desktop:grid-cols-2 gap-4">
+                      {zoneDefs.map(renderAdminActionCard)}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         )}
 
@@ -3985,7 +4173,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         caregivers={caregivers}
         adminPin={settings.adminPin}
         skipPinCheck
-        defaultZone={actionZoneFilter}
+        defaultZone={actionZoneFilter === 'school' ? 'school' : 'holiday'}
         onClose={() => setAddCustomActionOpen(false)}
         onCreateAction={onAddCustomAction}
       />

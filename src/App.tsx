@@ -176,6 +176,7 @@ import {
   getEffectiveClock,
   isEffectiveHolidayMode,
   resolveActionPenaltyType,
+  resolveActiveScheduleMode,
   resolveBuiltInFineConfig,
 } from './utils/scheduleEngine';
 
@@ -3413,6 +3414,7 @@ export default function App() {
             customActions={state.customActions}
             settings={state.settings}
             isHolidayMode={isEffectiveHolidayMode(clock, state.settings)}
+            activeScheduleMode={resolveActiveScheduleMode(state.settings)}
             activeOffHoursCount={activeOffHoursCount}
             onClose={() => setActionSettingsOpen(false)}
             onUpdatePermission={handleUpdatePermission}

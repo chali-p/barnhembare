@@ -69,10 +69,10 @@ import {
   WEEKLY_CAREGIVER_SCHEDULE,
 } from '../utils/caregiverSchedule';
 import {
-  ActionSettingsZone,
   EffectiveClock,
   getHolidayBannerInfo,
   isEffectiveHolidayMode,
+  resolveActiveScheduleMode,
 } from '../utils/scheduleEngine';
 import { buildSpreadsheetUrl } from '../services/googleSheetsService';
 import { AddCustomActionModal } from './AddCustomActionModal';
@@ -303,7 +303,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   );
   const [addActionOpenInHub, setAddActionOpenInHub] = useState(false);
   const isHolidayMode = useMemo(() => isEffectiveHolidayMode(clock, settings), [clock, settings]);
-  const [addActionZoneInHub, setAddActionZoneInHub] = useState<ActionSettingsZone>(
+  const [addActionZoneInHub, setAddActionZoneInHub] = useState<'school' | 'holiday'>(
     isHolidayMode ? 'holiday' : 'school'
   );
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>(clock.dateKey);
@@ -3401,6 +3401,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
                   customActions={customActions}
                   adminPin={settings.adminPin}
                   isHolidayMode={isHolidayMode}
+                  activeScheduleMode={resolveActiveScheduleMode(settings)}
                   preUnlockedBy={
                     isAdminSession ? 'แอดมิน' : authenticatedCaregiver?.nickname
                   }

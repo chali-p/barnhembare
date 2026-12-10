@@ -565,13 +565,15 @@ export function resolveActionDefinition(
     customTimeWindowLabel ||
     (customStart && customEnd ? `${customStart} – ${customEnd} น.` : ruleWin?.ruleLabel ?? base.timeWindowLabel);
 
+  const customDays = sanitizeActionScheduleDays(perm.customScheduleDays);
+
   return {
     ...base,
     label: resolvedLabel,
     shortLabel: resolvedShortLabel,
     description: resolvedDescription,
     timeWindowLabel: resolvedTimeWindowLabel,
-    scheduleDaysLabel: undefined,
+    scheduleDaysLabel: customDays ? formatScheduleDaysLabel(customDays) : undefined,
     fineConfig,
     resolvedStartTime,
     resolvedEndTime,
@@ -675,23 +677,26 @@ const SCHOOL_MODE_BUILTIN_TIMELINE: BuiltInActionId[] = [
   'bedtime_return',
 ];
 
-const SCHOOL_PERIOD_GROUPS: Record<
+export const SCHOOL_PERIOD_GROUPS: Record<
   SchoolTimePeriod,
-  { emoji: string; label: string; actionIds: BuiltInActionId[] }
+  { emoji: string; label: string; timeHint: string; actionIds: BuiltInActionId[] }
 > = {
   morning: {
     emoji: '☀️',
     label: 'ช่วงเช้า',
+    timeHint: '06:30 – 07:21 น.',
     actionIds: ['breakfast', 'go_school_junior', 'go_school_senior'],
   },
   evening: {
     emoji: '🌤️',
     label: 'ช่วงเย็น',
+    timeHint: '15:00 – 21:00 น.',
     actionIds: ['return_home', 'friday_phone', 'uniform_and_phone'],
   },
   night: {
     emoji: '🌙',
     label: 'ช่วงค่ำ',
+    timeHint: '19:45 – 22:45 น.',
     actionIds: ['cartoon_register', 'homework_extend', 'bedtime_return'],
   },
 };
@@ -704,6 +709,42 @@ export function getSchoolTimePeriod(totalMinutes: number): SchoolTimePeriod {
     return 'evening';
   }
   return 'night';
+}
+
+export function getActionSchoolPeriod(
+  def: ActionDefinition,
+  customAction?: CustomAction
+): SchoolTimePeriod | 'always' {
+  if (!def.isCustom) {
+    const id = def.id as BuiltInActionId;
+    if (SCHOOL_PERIOD_GROUPS.morning.actionIds.includes(id)) return 'morning';
+    if (SCHOOL_PERIOD_GROUPS.evening.actionIds.includes(id)) return 'evening';
+    if (SCHOOL_PERIOD_GROUPS.night.actionIds.includes(id)) return 'night';
+  }
+  if (customAction?.scheduleType === 'always' || def.isAlwaysAvailable) {
+    return 'always';
+  }
+  const startStr = customAction?.startTime || def.resolvedStartTime || '08:00';
+  return getSchoolTimePeriod(parseMinutes(startStr));
+}
+
+function doesBuiltInScheduleDaysMatch(
+  actionId: BuiltInActionId,
+  clock: EffectiveClock,
+  settings: AppSettings,
+  permissions?: Record<string, ActionPermission>
+): boolean {
+  const customDays = sanitizeActionScheduleDays(permissions?.[actionId]?.customScheduleDays);
+  if (customDays) {
+    if (customDays.length === 1 && customDays[0] === 'fri') {
+      return clock.dayOfWeek === 5;
+    }
+    return isDayMatchedByScheduleDays(customDays, clock, settings);
+  }
+  if (actionId === 'friday_phone') {
+    return clock.dayOfWeek === 5;
+  }
+  return true;
 }
 
 const WEEKEND_MODE_BUILTIN_TIMELINE: BuiltInActionId[] = [
@@ -813,6 +854,8 @@ export function customActionToDefinition(ca: CustomAction): ActionDefinition {
         : 0,
   };
 
+  const customDays = sanitizeActionScheduleDays(ca.scheduleDays);
+
   return {
     id: ca.id,
     label: ca.emoji ? `${ca.emoji} ${ca.label}` : ca.label,
@@ -820,7 +863,7 @@ export function customActionToDefinition(ca: CustomAction): ActionDefinition {
     emoji: ca.emoji || '✨',
     description: ca.description || 'ปุ่มคำสั่งเพิ่มเติมที่พี่เลี้ยงสร้างไว้',
     timeWindowLabel,
-    scheduleDaysLabel: undefined,
+    scheduleDaysLabel: customDays ? formatScheduleDaysLabel(customDays) : undefined,
     category: ca.phoneEffect !== 'none' ? 'phone' : 'routine',
     isCustom: true,
     isAlwaysAvailable: ca.scheduleType === 'always',
@@ -843,6 +886,11 @@ function getActiveCustomActions(
     .filter((ca) => {
       if (!isCustomActionEnabled(ca, permissions)) return false;
 
+      const customDays = sanitizeActionScheduleDays(ca.scheduleDays);
+      if (customDays && !isDayMatchedByScheduleDays(customDays, clock, settings)) {
+        return false;
+      }
+
       if (ca.scheduleType === 'school_weekdays' && isHolidayMode) return false;
       if (ca.scheduleType === 'weekends_holidays' && !isHolidayMode) return false;
       if (ca.scheduleType === 'always') return true;
@@ -864,6 +912,12 @@ function getScheduledCustomActionsForToday(
 
   return customActions.filter((ca) => {
     if (!isCustomActionEnabled(ca, permissions)) return false;
+
+    const customDays = sanitizeActionScheduleDays(ca.scheduleDays);
+    if (customDays && !isDayMatchedByScheduleDays(customDays, clock, settings)) {
+      return false;
+    }
+
     if (ca.scheduleType === 'always') return false;
     if (ca.scheduleType === 'school_weekdays') return !isHolidayMode;
     if (ca.scheduleType === 'weekends_holidays') return isHolidayMode;
@@ -959,8 +1013,10 @@ export function getActiveSchedule(
   const activeCustomDefs = getActiveCustomActions(clock, settings, customActions, permissions);
 
   if (activeMode === 'weekend') {
-    const weekendIds = WEEKEND_MODE_BUILTIN_TIMELINE.filter((id) =>
-      isBuiltInActionEnabled(id, permissions)
+    const weekendIds = WEEKEND_MODE_BUILTIN_TIMELINE.filter(
+      (id) =>
+        isBuiltInActionEnabled(id, permissions) &&
+        doesBuiltInScheduleDaysMatch(id, clock, settings, permissions)
     );
     const resolvedWeekendActions = weekendIds.map((id) => {
       const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
@@ -992,8 +1048,10 @@ export function getActiveSchedule(
   }
 
   if (activeMode === 'holiday') {
-    const holidayIds = HOLIDAY_MODE_BUILTIN_TIMELINE.filter((id) =>
-      isBuiltInActionEnabled(id, permissions)
+    const holidayIds = HOLIDAY_MODE_BUILTIN_TIMELINE.filter(
+      (id) =>
+        isBuiltInActionEnabled(id, permissions) &&
+        doesBuiltInScheduleDaysMatch(id, clock, settings, permissions)
     );
     const resolvedHolidayActions = holidayIds.map((id) => {
       const def = resolveActionDefinition(ACTION_CATALOG[id], permissions[id]);
@@ -1026,13 +1084,17 @@ export function getActiveSchedule(
 
   const isFriday = clock.dayOfWeek === 5;
   const allEnabledSchoolIds = SCHOOL_MODE_BUILTIN_TIMELINE.filter(
-    (id) => isBuiltInActionEnabled(id, permissions) && (id !== 'friday_phone' || isFriday)
+    (id) =>
+      isBuiltInActionEnabled(id, permissions) &&
+      doesBuiltInScheduleDaysMatch(id, clock, settings, permissions)
   );
 
   const activePeriod = getSchoolTimePeriod(m);
   const periodGroup = SCHOOL_PERIOD_GROUPS[activePeriod];
   const periodActionIds = periodGroup.actionIds.filter(
-    (id) => isBuiltInActionEnabled(id, permissions) && (id !== 'friday_phone' || isFriday)
+    (id) =>
+      isBuiltInActionEnabled(id, permissions) &&
+      doesBuiltInScheduleDaysMatch(id, clock, settings, permissions)
   );
   const periodIdSet = new Set<BuiltInActionId>(periodActionIds);
 
@@ -1219,7 +1281,7 @@ export function getMemberTodayLogs(logs: CheckInLog[], memberId: string, dateKey
   return logs.filter((l) => l.memberId === memberId && l.dateKey === dateKey);
 }
 
-export type ActionSettingsZone = 'school' | 'holiday';
+export type ActionSettingsZone = 'school' | 'holiday' | 'weekend';
 
 export interface ActionSettingsZoneMeta {
   id: ActionSettingsZone;
@@ -1233,16 +1295,23 @@ export const ACTION_SETTINGS_ZONE_LIST: ActionSettingsZoneMeta[] = [
   {
     id: 'school',
     emoji: '🏫',
-    title: 'ปุ่มคำสั่งวันไปโรงเรียน',
-    subtitle: 'ปุ่มในโซนนี้จะแสดงเฉพาะช่วงโหมดวันไปโรงเรียนเท่านั้น · ติ๊กเปิด/ปิดใช้งานได้ทุกปุ่ม',
+    title: 'วันไปโรงเรียน',
+    subtitle: 'แบ่งตาม 3 ช่วงเวลาเหมือนหน้าเด็ก (☀️ เช้า · 🌤️ เย็น · 🌙 ค่ำ) · เลือกเปิด/ปิด เลือกชื่อ เลือกวัน และบทลงโทษได้ทุกปุ่ม',
     shortLabel: 'วันไปโรงเรียน',
   },
   {
     id: 'holiday',
     emoji: '🏖️',
-    title: 'ปุ่มคำสั่งวันหยุด',
-    subtitle: 'ปุ่มในโซนนี้จะแสดงเฉพาะช่วงโหมดวันหยุดเท่านั้น · ติ๊กเปิด/ปิดใช้งานได้ทุกปุ่ม',
+    title: 'วันหยุด',
+    subtitle: 'ปุ่มคำสั่งสำหรับโหมดวันหยุด · เลือกเปิด/ปิด เลือกชื่อ เลือกวัน และบทลงโทษได้ทันที',
     shortLabel: 'วันหยุด',
+  },
+  {
+    id: 'weekend',
+    emoji: '🌙',
+    title: 'วันหยุดสุดสัปดาห์',
+    subtitle: 'ปุ่มคำสั่งสำหรับคืนเตรียมไปโรงเรียน / วันหยุดสุดสัปดาห์ · เลือกเปิด/ปิด เลือกชื่อ เลือกวัน และบทลงโทษได้ทันที',
+    shortLabel: 'วันหยุดสุดสัปดาห์',
   },
 ];
 
@@ -1261,6 +1330,9 @@ const SCHOOL_ONLY_BUILTIN_IDS = new Set<BuiltInActionId>([
 const HOLIDAY_ONLY_BUILTIN_IDS = new Set<BuiltInActionId>([
   'sunday_wakeup',
   'holiday_phone',
+]);
+
+const WEEKEND_ONLY_BUILTIN_IDS = new Set<BuiltInActionId>([
   'sunday_prep_phone',
   'sunday_bedtime',
 ]);
@@ -1272,14 +1344,15 @@ export function classifyActionSettingsZones(
 ): ActionSettingsZone[] {
   if (def.isCustom && customAction) {
     if (customAction.scheduleType === 'school_weekdays') return ['school'];
-    if (customAction.scheduleType === 'weekends_holidays') return ['holiday'];
-    return ['school', 'holiday'];
+    if (customAction.scheduleType === 'weekends_holidays') return ['holiday', 'weekend'];
+    return ['school', 'holiday', 'weekend'];
   }
 
   const builtInId = def.id as BuiltInActionId;
   if (SCHOOL_ONLY_BUILTIN_IDS.has(builtInId)) return ['school'];
   if (HOLIDAY_ONLY_BUILTIN_IDS.has(builtInId)) return ['holiday'];
-  return ['school', 'holiday'];
+  if (WEEKEND_ONLY_BUILTIN_IDS.has(builtInId)) return ['weekend'];
+  return ['school', 'holiday', 'weekend'];
 }
 
 
