@@ -195,7 +195,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
   return (
     <section
-      className="bg-white/95 border-2 rounded-3xl p-4 @tablet:p-6 shadow-[0_12px_32px_rgba(20,83,61,0.08)] space-y-4 transition-colors duration-300"
+      className="bg-[#FCFBF7]/95 border-2 rounded-3xl p-4 @tablet:p-6 shadow-[0_12px_32px_rgba(72,130,108,0.08)] space-y-4 transition-colors duration-300"
       style={{ borderColor: palette.cardBorderHex }}
     >
       {/* Section Header: Mini Interactive Bear + ปุ่มคำสั่ง · Date · Seconds Clock · Next Single Activity (Left) + Festival + เพิ่มเติมอื่นๆ (Right) */}
@@ -265,7 +265,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             <div
               role="group"
               aria-label="เลือกโหมดวันเช็คอิน"
-              className="inline-flex items-center p-1 rounded-full bg-[#E6F4ED] border border-[#B7E4CE] shadow-xs shrink-0"
+              className="inline-flex items-center p-1 rounded-full bg-[#E7F3EC] border border-[#BFE0D0] shadow-xs shrink-0"
             >
               {(
                 [
@@ -283,8 +283,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                     onClick={() => onSelectScheduleMode(opt.id)}
                     className={`min-h-[34px] px-3 @tablet:px-3.5 py-1.5 rounded-full text-xs @tablet:text-[13px] font-display transition-all cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
-                        : 'bg-[#E6F4ED] text-[#0E5A44]/75 hover:text-[#0E5A44] font-semibold'
+                        ? 'bg-[#48826C] text-white font-bold shadow-xs'
+                        : 'bg-transparent text-[#3D6A58]/85 hover:text-[#2B5343] font-semibold'
                     }`}
                   >
                     {opt.label}
@@ -304,7 +304,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             <LayoutGrid className="w-4 h-4 shrink-0" />
             <span>เพิ่มเติมอื่นๆ</span>
             {pendingKidExtrasCount > 0 && (
-              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#F472B6] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
+              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#C98765] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
                 {pendingKidExtrasCount}
               </span>
             )}
@@ -316,7 +316,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               onClick={onOpenActionSettings}
               aria-label="ตั้งค่าปุ่มคำสั่ง"
               title="ตั้งค่าปุ่มคำสั่ง (แยกโซนวันไปโรงเรียน / วันหยุด)"
-              className="justify-center w-[42px] h-[42px] rounded-2xl border bg-white hover:bg-[#FDF2F8] transition-colors inline-flex items-center cursor-pointer shrink-0 shadow-xs"
+              className="justify-center w-[42px] h-[42px] rounded-2xl border bg-[#FCFBF7] hover:bg-[#F5F0E6] transition-colors inline-flex items-center cursor-pointer shrink-0 shadow-xs"
               style={{
                 borderColor: palette.cardBorderHex,
                 color: palette.primaryTextHex,
@@ -351,9 +351,9 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               ? 'คลิกเพื่อลงชื่อลาให้เพื่อน หรือระบุคนโยกกะแทน (ใส่รหัส PIN พี่เลี้ยงได้ทุกคน)'
               : undefined
           }
-          className={`w-full rounded-2xl bg-[#E8F8F0] border border-[#A7F3D0] px-3.5 py-2.5 text-xs flex flex-col @tablet:flex-row @tablet:items-center justify-between gap-2 ${
+          className={`w-full rounded-2xl bg-[#EAF5EE] border border-[#BBE0CC] px-3.5 py-2.5 text-xs flex flex-col @tablet:flex-row @tablet:items-center justify-between gap-2 ${
             isQuickStatusEditable
-              ? 'cursor-pointer hover:bg-[#DCFCE7] hover:border-[#34D399] active:scale-[0.998] transition-all'
+              ? 'cursor-pointer hover:bg-[#E0F0E7] hover:border-[#8BC9AC] active:scale-[0.998] transition-all'
               : ''
           }`}
         >
@@ -361,8 +361,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             {caregiverTodaySummary.onDuty.length > 0 && (
               <div className="flex items-start gap-2.5 leading-snug">
                 <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-[#059669] shrink-0" />
-                  <span className="font-display font-semibold text-[#14533D]">
+                  <span className="w-2 h-2 rounded-full bg-[#48826C] shrink-0" />
+                  <span className="font-display font-semibold text-[#2E5E4B]">
                     {settings.caregiverAttendanceEnabled === false
                       ? 'ขึ้นเวรอัตโนมัติ:'
                       : 'เข้างาน:'}
@@ -371,8 +371,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                 <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 tabular-nums">
                   {caregiverTodaySummary.onDuty.map((item) => (
                     <div key={item.id} className="flex items-baseline gap-1.5 whitespace-nowrap">
-                      <strong className="font-semibold text-[#1D2D26]">{item.nickname}</strong>
-                      <span className="text-[#047857] font-medium">
+                      <strong className="font-semibold text-[#24342D]">{item.nickname}</strong>
+                      <span className="text-[#48826C] font-medium">
                         เข้า {item.clockIn} – ออก {item.clockOut} น.
                       </span>
                     </div>
@@ -386,7 +386,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               <div
                 className={`flex flex-wrap items-center gap-x-4 gap-y-1 ${
                   caregiverTodaySummary.onDuty.length > 0
-                    ? 'pt-1 border-t border-[#A7F3D0]/80'
+                    ? 'pt-1 border-t border-[#BBE0CC]/80'
                     : ''
                 }`}
               >
@@ -445,7 +445,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
           </div>
 
           {isQuickStatusEditable && (
-            <div className="shrink-0 self-start @tablet:self-center inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/85 border border-[#6EE7B7] text-[11px] font-display font-semibold text-[#047857]">
+            <div className="shrink-0 self-start @tablet:self-center inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FCFBF7]/90 border border-[#A6D4BE] text-[11px] font-display font-semibold text-[#356653]">
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span>แก้คนลา / โยกกะแทน</span>
             </div>
@@ -455,8 +455,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
       {/* Saturday Free Day Notice */}
       {schedule.isSaturdayFreeDay && (
-        <div className="bg-[#FDF2F8]/65 border border-[#F5D0E0] rounded-3xl p-6 text-center space-y-2.5">
-          <div className="w-12 h-12 rounded-2xl bg-white border border-[#F5D0E0] text-[#14533D] flex items-center justify-center mx-auto">
+        <div className="bg-[#F5F0E6]/75 border border-[#DFD4BE] rounded-3xl p-6 text-center space-y-2.5">
+          <div className="w-12 h-12 rounded-2xl bg-[#FCFBF7] border border-[#DFD4BE] text-[#48826C] flex items-center justify-center mx-auto">
             <Sparkles className="w-6 h-6" />
           </div>
           <h3 className="font-display font-bold text-xl text-[#1D2D26]">
@@ -509,12 +509,14 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
         }
 
         const isOverlappingActions = openVisibleActions.length >= 2;
+        const isSoftEarthyMintTheme =
+          activeFestival.id === 'normal' || activeFestival.id === 'christmas';
 
         return (
           <div className="space-y-3">
             {schedule.schoolPeriodMeta && (
-              <div className="rounded-2xl bg-[#F4FBF7] border border-[#B7E4CE] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#0E5A44]">
+              <div className="rounded-2xl bg-[#EFF6F1] border border-[#C6E2D3] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#2E5E4B]">
                   <span>{schedule.schoolPeriodMeta.emoji}</span>
                   <span>
                     กิจกรรม{schedule.schoolPeriodMeta.label} · แสดงเฉพาะ{schedule.schoolPeriodMeta.label} (
@@ -535,8 +537,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                         key={period.id}
                         className={`px-2 py-0.5 rounded-full transition-colors ${
                           isCurrent
-                            ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
-                            : 'bg-[#E6F4ED] text-[#0E5A44]/65'
+                            ? 'bg-[#48826C] text-white font-bold shadow-xs'
+                            : 'bg-[#DFEFE5] text-[#3B6A57]/80'
                         }`}
                       >
                         {period.label}
@@ -549,18 +551,18 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
             {/* Single-line Pastel Mint Strip for Completed / Finished Activities */}
             {hiddenCompletedActions.length > 0 && (
-              <div className="rounded-2xl bg-[#DDF9EE] border border-[#8CE3C8] px-3.5 py-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap shadow-xs">
-                <span className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#0F766E] shrink-0">
-                  <CheckCircle2 className="w-4 h-4 text-[#0D9488] shrink-0" />
+              <div className="rounded-2xl bg-[#DDF2E7] border border-[#9FD5BC] px-3.5 py-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap shadow-xs">
+                <span className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#2A5C48] shrink-0">
+                  <CheckCircle2 className="w-4 h-4 text-[#48826C] shrink-0" />
                   <span>กิจกรรมที่จบแล้ว:</span>
                 </span>
                 <div className="inline-flex items-center gap-1.5 shrink-0">
                   {hiddenCompletedActions.map((item) => (
                     <span
                       key={item.action.id}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#B8F2DE] border border-[#6EE7B7] text-[#065F46] text-xs font-display font-bold shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#C4EAD8] border border-[#84C9AB] text-[#1F4B3A] text-xs font-display font-bold shrink-0"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#3B7761] shrink-0" />
                       <span>
                         {item.action.shortLabel} ({item.total}/{item.total} คน)
                       </span>
@@ -568,7 +570,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                   ))}
                 </div>
                 {openVisibleActions.length === 0 && schedule.upcomingHint && (
-                  <span className="text-xs text-[#0F766E]/80 font-medium shrink-0 ml-auto pl-2">
+                  <span className="text-xs text-[#2A5C48]/80 font-medium shrink-0 ml-auto pl-2">
                     {schedule.upcomingHint}
                   </span>
                 )}
@@ -576,7 +578,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             )}
 
             {isOverlappingActions && (
-              <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2 text-xs text-[#92400E] font-display font-semibold flex items-center justify-between gap-2">
+              <div className="rounded-2xl bg-[#FAF4E4] border border-[#E6D3A3] px-3.5 py-2 text-xs text-[#7A5B22] font-display font-semibold flex items-center justify-between gap-2">
                 <span>
                   มีปุ่มคำสั่งเปิดซ้อนกัน {openVisibleActions.length} ปุ่มในเวลานี้ · จิ้มปุ่มคำสั่งที่ต้องการเพื่อเปิดรายชื่อเช็คอิน
                 </span>
@@ -597,12 +599,13 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                     action.category === 'phone' ||
                     action.id === 'go_school_junior' ||
                     action.id === 'go_school_senior';
+                  const isSolidPrimaryHeader = isPrimaryForest && !isSoftEarthyMintTheme;
                   const isSingleAction = openVisibleActions.length === 1;
 
                   return (
                     <div
                       key={action.id}
-                      className="w-full rounded-3xl overflow-hidden border-2 flex flex-col bg-white shadow-[0_8px_24px_rgba(20,83,61,0.08)]"
+                      className="w-full rounded-3xl overflow-hidden border-2 flex flex-col bg-[#FCFBF7] shadow-[0_8px_24px_rgba(72,130,108,0.07)]"
                       style={{
                         borderColor: isPrimaryForest ? palette.cardBorderHex : palette.softBorderHex,
                       }}
@@ -610,15 +613,25 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                       {/* Action Header Banner */}
                       <div
                         className={`group flex items-center ${
-                          isPrimaryForest
+                          isSolidPrimaryHeader
                             ? 'text-white'
+                            : isPrimaryForest
+                            ? isOverlappingActions
+                              ? 'text-[#1F4A3A]'
+                              : 'border-b text-[#1F4A3A]'
                             : isOverlappingActions
-                            ? 'text-[#1D2D26]'
-                            : 'border-b text-[#1D2D26]'
+                            ? 'text-[#2C2A24]'
+                            : 'border-b text-[#2C2A24]'
                         }`}
                         style={
-                          isPrimaryForest
+                          isSolidPrimaryHeader
                             ? { backgroundColor: palette.primaryBgHex }
+                            : isPrimaryForest
+                            ? {
+                                background:
+                                  'linear-gradient(90deg, #D5EEE2 0%, #E0F3EA 58%, #EBF5ED 100%)',
+                                borderColor: palette.cardBorderHex,
+                              }
                             : {
                                 backgroundColor: palette.softBgHex,
                                 borderColor: palette.softBorderHex,
@@ -629,7 +642,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                           type="button"
                           onClick={() => onSelectAction(action)}
                           className={`flex-1 min-w-0 p-4 @tablet:px-5 @tablet:py-4 pr-2 text-left cursor-pointer active:scale-[0.995] transition-opacity flex items-center justify-between gap-3 ${
-                            isPrimaryForest ? 'hover:opacity-95' : 'hover:opacity-90'
+                            isSolidPrimaryHeader ? 'hover:opacity-95' : 'hover:opacity-90'
                           }`}
                         >
                           <div className="min-w-0 flex-1 space-y-1">
@@ -638,7 +651,11 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                             </div>
                             <p
                               className={`text-xs @tablet:text-sm leading-relaxed ${
-                                isPrimaryForest ? 'text-white/90' : 'text-[#52645B]'
+                                isSolidPrimaryHeader
+                                  ? 'text-white/90'
+                                  : isPrimaryForest
+                                  ? 'text-[#456759]'
+                                  : 'text-[#5F5A4E]'
                               }`}
                             >
                               {permissions[action.id]?.customDescription
@@ -655,7 +672,11 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                             </p>
                             <div
                               className={`text-xs font-medium tabular-nums pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 ${
-                                isPrimaryForest ? 'text-[#D1FAE5]' : 'text-[#52645B]'
+                                isSolidPrimaryHeader
+                                  ? 'text-[#D1FAE5]'
+                                  : isPrimaryForest
+                                  ? 'text-[#3D6153]'
+                                  : 'text-[#5F5A4E]'
                               }`}
                             >
                               <span>
@@ -671,12 +692,14 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                                 <span
                                   className={`px-2 py-0.5 rounded-lg text-[11px] font-display font-bold ${
                                     timing.isLateGrace
-                                      ? isPrimaryForest
+                                      ? isSolidPrimaryHeader
                                         ? 'bg-amber-300 text-[#78350F]'
-                                        : 'bg-[#FFFBEB] border border-[#FCD34D] text-[#B45309]'
-                                      : isPrimaryForest
+                                        : 'bg-[#FAF0D7] border border-[#E3C582] text-[#7E541B]'
+                                      : isSolidPrimaryHeader
                                       ? 'bg-white/20 text-white'
-                                      : 'bg-[#D1FAE5] text-[#065F46]'
+                                      : isPrimaryForest
+                                      ? 'bg-[#FCFBF7]/85 border border-[#A5D4BE] text-[#285C47]'
+                                      : 'bg-[#DCF0E6] border border-[#A5D4BE] text-[#285C47]'
                                   }`}
                                 >
                                   {timing.isLateGrace
@@ -759,9 +782,11 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                             onClick={() => onSelectAction(action)}
                             aria-label={`เปิดปุ่ม ${action.shortLabel}`}
                             className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-transform duration-150 group-hover:translate-x-0.5 cursor-pointer ${
-                              isPrimaryForest
+                              isSolidPrimaryHeader
                                 ? 'bg-white/15 hover:bg-white/25 text-white'
-                                : 'bg-white hover:bg-[#FCE7F3] border border-[#F5D0E0] text-[#14533D]'
+                                : isPrimaryForest
+                                ? 'bg-[#48826C] hover:bg-[#3C6E5B] text-white shadow-xs'
+                                : 'bg-[#FCFBF7] hover:bg-[#EDE6D6] border border-[#D4C7AE] text-[#48826C]'
                             }`}
                           >
                             <ChevronRight className="w-5 h-5" />
@@ -771,9 +796,9 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
                       {/* Direct Interactive Member List right under the Action Header (only when a single button is active; when >=2 overlap, click the button to pop up roster) */}
                       {!isOverlappingActions && (
-                        <div className="p-3.5 @tablet:p-4 bg-[#FAFCFB] flex-1 space-y-3.5">
+                        <div className="p-3.5 @tablet:p-4 bg-[#FAF8F3] flex-1 space-y-3.5">
                           {eligibleMembers.length === 0 ? (
-                            <div className="text-center py-5 text-[#52645B] text-xs @tablet:text-sm">
+                            <div className="text-center py-5 text-[#586960] text-xs @tablet:text-sm">
                               ยังไม่มีรายชื่อที่มีสิทธิ์กดปุ่มนี้ (ตั้งค่าเพิ่มได้ที่หน้าผู้จัดการ หรือพี่เลี้ยง → แท็บ สิทธิ์ปุ่มคำสั่ง)
                             </div>
                           ) : (
@@ -784,11 +809,11 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                               return (
                                 <div key={teamId} className="space-y-2">
                                   <div className="flex items-center justify-between px-0.5">
-                                    <h3 className="font-display font-semibold text-xs @tablet:text-sm text-[#33413A]">
+                                    <h3 className="font-display font-semibold text-xs @tablet:text-sm text-[#394A41]">
                                       {TEAM_META[teamId].name} · {teamKids.length} คน
                                     </h3>
                                     {action.caretakerAssistsJunior && teamId === 'junior' && (
-                                      <span className="text-[11px] font-medium text-[#14533D]">
+                                      <span className="text-[11px] font-medium text-[#356653]">
                                         พี่เลี้ยงช่วยกดยืนยัน
                                       </span>
                                     )}
@@ -842,10 +867,10 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                                           key={kid.id}
                                           className={`flex items-stretch rounded-2xl border-2 overflow-hidden transition-all ${
                                             alreadyDone
-                                              ? 'bg-[#D1FAE5]/85 border-[#059669]'
+                                              ? 'bg-[#DFF2E8]/90 border-[#7DC4A5]'
                                               : missingUniform
-                                              ? 'bg-[#FEF9C3]/80 border-[#FDE68A] opacity-85'
-                                              : 'animate-pending-blink hover:border-[#DB2777]'
+                                              ? 'bg-[#FAF2DB]/90 border-[#E4CB89] opacity-90'
+                                              : 'animate-pending-blink hover:border-[#48826C]'
                                           }`}
                                         >
                                           <button
@@ -859,29 +884,29 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                                             className={`flex-1 min-w-0 min-h-[54px] px-2.5 py-2 text-left flex items-center gap-2 transition-colors ${
                                               disabled
                                                 ? 'cursor-not-allowed'
-                                                : 'hover:bg-[#FDF2F8]/60 active:bg-[#FCE7F3] cursor-pointer'
+                                                : 'hover:bg-[#F5F0E6]/70 active:bg-[#EDE6D8] cursor-pointer'
                                             }`}
                                           >
                                             <MemberAvatar member={kid} size="sm" />
                                             <div className="min-w-0 flex-1">
                                               <div className="flex items-center gap-1.5">
-                                                <span className="font-display font-bold text-sm @tablet:text-[15px] text-[#1D2D26] truncate">
+                                                <span className="font-display font-bold text-sm @tablet:text-[15px] text-[#24342D] truncate">
                                                   {kid.nickname}
                                                 </span>
                                                 {alreadyDone && (
-                                                  <CheckCircle2 className="w-4 h-4 fill-[#047857] text-white shrink-0" />
+                                                  <CheckCircle2 className="w-4 h-4 fill-[#48826C] text-white shrink-0" />
                                                 )}
                                                 {missingUniform && !alreadyDone && (
-                                                  <Lock className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                                                  <Lock className="w-3.5 h-3.5 text-[#9A6B22] shrink-0" />
                                                 )}
                                               </div>
                                               <p
                                                 className={`text-[11px] truncate leading-tight mt-0.5 tabular-nums ${
                                                   alreadyDone
-                                                    ? 'font-semibold text-[#065F46]'
+                                                    ? 'font-semibold text-[#285C47]'
                                                     : missingUniform
-                                                    ? 'text-[#6B4408]'
-                                                    : 'font-medium text-[#BE185D]'
+                                                    ? 'text-[#7A5B22]'
+                                                    : 'font-medium text-[#8D5F44]'
                                                 }`}
                                               >
                                                 {alreadyDone
@@ -911,7 +936,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                                               onClick={() => triggerMember('camera')}
                                               aria-label={`ถ่ายภาพเช็คอินของ ${kid.nickname}`}
                                               title={`ถ่ายรูปส่งของ ${kid.nickname}`}
-                                              className="w-11 shrink-0 border-l border-[#FCE7F3] bg-[#FDF2F8] hover:bg-[#F472B6] text-[#DB2777] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                                              className="w-11 shrink-0 border-l border-[#DFD4BE] bg-[#F5F0E6] hover:bg-[#48826C] text-[#6B5A48] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                                             >
                                               <Camera className="w-4 h-4" />
                                             </button>
@@ -934,11 +959,11 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               hiddenCompletedActions.length === 0 &&
               lockedVisibleActions.length === 0 &&
               !schedule.isSaturdayFreeDay && (
-                <div className="bg-white/90 border-2 border-[#B7E4CE] rounded-3xl p-5 flex flex-col justify-center text-center">
-                  <p className="font-display font-semibold text-base text-[#1D2D26]">
+                <div className="bg-[#FCFBF7]/90 border-2 border-[#B6DACA] rounded-3xl p-5 flex flex-col justify-center text-center">
+                  <p className="font-display font-semibold text-base text-[#24342D]">
                     ขณะนี้ยังไม่อยู่ในช่วงเวลาปุ่มเช็คอินหลัก
                   </p>
-                  <p className="text-sm text-[#52645B] mt-1">{schedule.upcomingHint}</p>
+                  <p className="text-sm text-[#586960] mt-1">{schedule.upcomingHint}</p>
                 </div>
               )
             )}
@@ -947,8 +972,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
             {lockedVisibleActions.length > 0 && (
               <div className="pt-2 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-display font-semibold text-slate-500">
-                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <div className="inline-flex items-center gap-1.5 text-xs font-display font-semibold text-[#7A7568]">
+                    <Lock className="w-3.5 h-3.5 text-[#989182] shrink-0" />
                     <span>
                       {schedule.schoolPeriodMeta
                         ? `ปุ่ม${schedule.schoolPeriodMeta.label}ที่อยู่นอกเวลากติกา (${lockedVisibleActions.length} ปุ่ม · ล็อกกดไม่ได้)`
@@ -968,22 +993,22 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                         disabled
                         aria-disabled="true"
                         title={`ปุ่ม "${lockedAction.shortLabel}" เวลากติกา ${ruleTimeText} (ล็อกอยู่นอกเวลา)`}
-                        className="w-full rounded-2xl border-2 border-slate-200 bg-slate-100/95 px-3.5 py-3 text-left flex items-start justify-between gap-2.5 text-slate-500 opacity-90 cursor-not-allowed select-none"
+                        className="w-full rounded-2xl border-2 border-[#E2DDD0] bg-[#F3F1EB]/95 px-3.5 py-3 text-left flex items-start justify-between gap-2.5 text-[#6E6A5E] opacity-95 cursor-not-allowed select-none"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-display font-bold text-sm text-slate-600 truncate">
+                            <span className="font-display font-bold text-sm text-[#555147] truncate">
                               {lockedAction.label}
                             </span>
                           </div>
-                          <div className="text-xs font-medium text-slate-500 tabular-nums leading-snug">
+                          <div className="text-xs font-medium text-[#757063] tabular-nums leading-snug">
                             เวลากติกา: {ruleTimeText}
-                            <span className="block text-[11px] text-slate-400">
+                            <span className="block text-[11px] text-[#8E887A]">
                               เช็คอินแล้ว {counts.completed}/{counts.total} คน
                             </span>
                           </div>
                         </div>
-                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-200/80 text-slate-500 text-[11px] font-display font-semibold">
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-[#E6E1D4] text-[#686255] text-[11px] font-display font-semibold">
                           <Lock className="w-3 h-3 shrink-0" />
                           <span>นอกเวลากติกา</span>
                         </span>

@@ -269,18 +269,18 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end @tablet:items-center justify-center bg-[#4A2511]/40 backdrop-blur-xs p-0 @tablet:p-4"
+      className="fixed inset-0 z-50 flex items-end @tablet:items-center justify-center bg-[#24342D]/35 backdrop-blur-xs p-0 @tablet:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="checkin-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full @tablet:max-w-xl bg-white border-2 border-[#FCE7F3] rounded-t-3xl @tablet:rounded-3xl shadow-2xl max-h-[92%] flex flex-col overflow-hidden"
+        className="w-full @tablet:max-w-xl bg-[#FCFBF7] border-2 border-[#B6DACA] rounded-t-3xl @tablet:rounded-3xl shadow-2xl max-h-[92%] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Modal Header */}
-        <div className="flex items-center justify-between gap-2.5 px-4 @tablet:px-5 py-3.5 @tablet:py-4 border-b border-[#FCE7F3] bg-[#FDF2F8]/70">
+        <div className="flex items-center justify-between gap-2.5 px-4 @tablet:px-5 py-3.5 @tablet:py-4 border-b border-[#DCEBE2] bg-[#EAF5EE]/85">
           <div className="flex items-center gap-2 min-w-0">
             {selectedMember && (
               <button
@@ -290,7 +290,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                   setPin('');
                   setError('');
                 }}
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-[#FCE7F3] flex items-center justify-center text-[#7C4D33] hover:text-[#4A2511] cursor-pointer shrink-0"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-[#FCFBF7] border border-[#B6DACA] flex items-center justify-center text-[#356653] hover:text-[#24342D] cursor-pointer shrink-0"
                 aria-label="ย้อนกลับไปเลือกชื่อ"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -299,11 +299,11 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="checkin-modal-title"
-                className="font-display font-bold text-base @tablet:text-lg text-[#4A2511] truncate"
+                className="font-display font-bold text-base @tablet:text-lg text-[#24342D] truncate"
               >
                 {action.label}
               </h2>
-              <p className="text-xs text-[#7C4D33] truncate">{headerSubtitle}</p>
+              <p className="text-xs text-[#586960] truncate">{headerSubtitle}</p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -311,17 +311,17 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPermissionSettings(action)}
-                className="min-h-[40px] px-2.5 @tablet:px-3 rounded-xl bg-white border border-[#FBCFE8] hover:border-[#F472B6] text-xs font-display font-semibold text-[#9D174D] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="min-h-[40px] px-2.5 @tablet:px-3 rounded-xl bg-[#FCFBF7] border border-[#B6DACA] hover:border-[#48826C] text-xs font-display font-semibold text-[#356653] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 aria-label="ตั้งค่าผู้มีสิทธิ์กดปุ่มนี้"
               >
-                <Settings className="w-4 h-4 text-[#DB2777]" />
+                <Settings className="w-4 h-4 text-[#48826C]" />
                 <span className="hidden @tablet:inline">ตั้งค่าสิทธิ์</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#7C4D33] hover:bg-white cursor-pointer"
+              className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#586960] hover:bg-[#FCFBF7] cursor-pointer"
               aria-label="ปิดหน้าต่าง"
             >
               <X className="w-5 h-5" />
@@ -335,14 +335,14 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
             <div className="space-y-4">
               {/* Post-confirmation banner keeping the roster open for consecutive kids */}
               {recentConfirmation && (
-                <div className="rounded-2xl bg-[#ECFDF5] border-2 border-[#34D399] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                <div className="rounded-2xl bg-[#DFF2E7] border-2 border-[#7DC4A5] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0" />
+                    <CheckCircle2 className="w-5 h-5 text-[#48826C] shrink-0" />
                     <div className="min-w-0">
-                      <p className="font-display font-bold text-xs @tablet:text-sm text-[#065F46]">
+                      <p className="font-display font-bold text-xs @tablet:text-sm text-[#1F4A3A]">
                         บันทึกเช็คอินของ {recentConfirmation.nickname} เรียบร้อยแล้ว ({recentConfirmation.timeString} น.)
                       </p>
-                      <p className="text-[11px] text-[#047857]">
+                      <p className="text-[11px] text-[#356653]">
                         ค้างหน้ารายชื่อไว้ให้คนถัดไปแตะต่อได้ทันที
                         {autoCloseSeconds !== null ? ` · ปิดอัตโนมัติใน ${autoCloseSeconds} วิ` : ''}
                       </p>
@@ -353,7 +353,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setAutoCloseSeconds(null)}
-                        className="px-2.5 py-1.5 rounded-xl bg-white border border-[#6EE7B7] text-[#065F46] hover:bg-[#D1FAE5] text-xs font-display font-semibold cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#9FD5BC] text-[#285C47] hover:bg-[#EFF8F3] text-xs font-display font-semibold cursor-pointer transition-colors"
                       >
                         ค้างหน้านี้ต่อ
                       </button>
@@ -361,7 +361,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="px-3 py-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-display font-bold cursor-pointer transition-colors"
+                      className="px-3 py-1.5 rounded-xl bg-[#48826C] hover:bg-[#3C6E5B] text-white text-xs font-display font-bold cursor-pointer transition-colors"
                     >
                       ปิดหน้าต่าง
                     </button>
@@ -371,17 +371,17 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
 
               {/* Verification mode indicator banner when camera or no_pin is enabled */}
               {verificationMode === 'no_pin' && (
-                <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2.5 flex items-center gap-2 text-xs text-[#78350F]">
-                  <UserCheck className="w-4 h-4 text-[#D97706] shrink-0" />
+                <div className="rounded-2xl bg-[#F5F0E6] border border-[#DFD4BE] px-3.5 py-2.5 flex items-center gap-2 text-xs text-[#6B5A48]">
+                  <UserCheck className="w-4 h-4 text-[#8D5F44] shrink-0" />
                   <span className="font-display font-semibold">
                     โหมดกดชื่ออย่างเดียว (NO-PIN): แตะชื่อตัวเองเพื่อบันทึกเช็คอินทันที
                   </span>
                 </div>
               )}
               {cameraAllowed && (
-                <div className="rounded-2xl bg-[#FDF2F8] border border-[#F9A8D4] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9D174D]">
+                <div className="rounded-2xl bg-[#EAF5EE] border border-[#B6DACA] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#2E5E4B]">
                   <span className="font-display font-semibold inline-flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-[#DB2777] shrink-0" />
+                    <Camera className="w-4 h-4 text-[#48826C] shrink-0" />
                     {verificationMode === 'both'
                       ? 'เลือกได้ 2 วิธี: กดชื่อ (PIN) หรือ กดไอคอนกล้องถ่ายภาพ (บันทึกรูปได้)'
                       : 'โหมดกล้อง: แตะชื่อหรือไอคอนกล้องเพื่อถ่ายภาพ (บันทึกรูปไปส่งใน LINE เองได้)'}
@@ -390,13 +390,13 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
               )}
               {activeFineConfig?.enabled ? (
                 activeFineConfig.penaltyType === 'free_day' ? (
-                  <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] px-3.5 py-2 text-xs text-[#9F1239] font-medium">
+                  <div className="rounded-2xl bg-[#FBF0E8] border border-[#E6C5B1] px-3.5 py-2 text-xs text-[#8D5038] font-medium">
                     <span className="font-display font-bold">บทลงโทษสาย (หักวันฟรีเดย์): </span>
                     กดก่อน {activeFineConfig.startTime} น. สถานะ &quot;ตรงเวลา&quot; · กดตั้งแต่{' '}
                     {activeFineConfig.startTime} น. บันทึก &quot;เกินเวลา / ย้อนหลัง&quot; และหักวันฟรีเดย์วันเสาร์
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] px-3.5 py-2 text-xs text-[#92400E] font-medium">
+                  <div className="rounded-2xl bg-[#FAF4E4] border border-[#E6D3A3] px-3.5 py-2 text-xs text-[#7A5B22] font-medium">
                     <span className="font-display font-bold">กติกาและเวลาปรับสาย: </span>
                     กดก่อน {activeFineConfig.startTime} น. สถานะ &quot;ตรงเวลา&quot; (ไม่มีค่าปรับ) · หลัง{' '}
                     {action.ruleEndTime ?? activeFineConfig.startTime} น. บันทึก &quot;เกินเวลา / ย้อนหลัง&quot; และปรับนาทีละ{' '}
@@ -409,8 +409,8 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                   <div
                     className={`rounded-2xl border px-3.5 py-2 text-xs font-medium ${
                       timing.isLateGrace
-                        ? 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]'
-                        : 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                        ? 'bg-[#FAF4E4] border-[#E6D3A3] text-[#7A5B22]'
+                        : 'bg-[#E7F4ED] border-[#B6DACA] text-[#285C47]'
                     }`}
                   >
                     <span className="font-display font-bold">
@@ -426,7 +426,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
               )}
 
               {eligibleMembers.length === 0 ? (
-                <div className="text-center py-10 text-[#7C4D33]">
+                <div className="text-center py-10 text-[#586960]">
                   <p className="font-semibold text-base">ยังไม่มีสมาชิกที่ได้รับสิทธิ์กดปุ่มนี้</p>
                   <p className="text-xs mt-1">พี่เลี้ยงสามารถเปิดสิทธิ์ได้ที่ปุ่มตั้งค่าสิทธิ์ด้านบน</p>
                 </div>
@@ -438,11 +438,11 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                   return (
                     <div key={teamId}>
                       <div className="flex items-center justify-between mb-2.5">
-                        <h3 className="font-display font-semibold text-sm text-[#7C4D33]">
+                        <h3 className="font-display font-semibold text-sm text-[#4F5F56]">
                           {TEAM_META[teamId].name} · {teamKids.length} คน
                         </h3>
                         {action.caretakerAssistsJunior && teamId === 'junior' && (
-                          <span className="text-xs font-medium text-[#DB2777]">
+                          <span className="text-xs font-medium text-[#356653]">
                             พี่เลี้ยงช่วยกดยืนยัน
                           </span>
                         )}
@@ -468,12 +468,12 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                               key={kid.id}
                               className={`flex items-stretch rounded-2xl border overflow-hidden transition-all ${
                                 isJustConfirmed
-                                  ? 'bg-[#D1FAE5] border-[#10B981] ring-2 ring-[#34D399]'
+                                  ? 'bg-[#CBEAD9] border-[#5CA489] ring-2 ring-[#84BDA5]'
                                   : alreadyDone
-                                  ? 'bg-[#ECFDF5] border-[#6EE7B7]'
+                                  ? 'bg-[#DFF2E7] border-[#9FD5BC]'
                                   : missingUniform
-                                  ? 'bg-[#FFFBEB] border-[#FDE68A] opacity-75'
-                                  : 'bg-white border-[#FBCFE8] hover:border-[#F472B6] shadow-xs'
+                                  ? 'bg-[#FAF4E4] border-[#E6D3A3] opacity-85'
+                                  : 'bg-white border-[#DFD4BE] hover:border-[#48826C] shadow-xs'
                               }`}
                             >
                               {/* Left: Member Profile + Name Tap Button */}
@@ -489,27 +489,27 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                                 className={`flex-1 min-w-0 min-h-[62px] px-3 py-2.5 text-left flex items-center gap-2.5 transition-colors ${
                                   disabled
                                     ? 'cursor-not-allowed'
-                                    : 'hover:bg-[#FDF2F8] active:bg-[#FCE7F3] cursor-pointer'
+                                    : 'hover:bg-[#F3EFE4] active:bg-[#E7F3EC] cursor-pointer'
                                 }`}
                               >
                                 <MemberAvatar member={kid} size="sm" />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5">
-                                    <span className="font-display font-bold text-base text-[#4A2511] truncate">
+                                    <span className="font-display font-bold text-base text-[#24342D] truncate">
                                       {kid.nickname}
                                     </span>
                                     {alreadyDone && (
-                                      <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
+                                      <CheckCircle2 className="w-4 h-4 text-[#48826C] shrink-0" />
                                     )}
                                     {missingUniform && !alreadyDone && (
-                                      <Lock className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                                      <Lock className="w-3.5 h-3.5 text-[#9A6B22] shrink-0" />
                                     )}
                                   </div>
                                   <p
                                     className={`text-[11px] truncate mt-0.5 ${
                                       alreadyDone
-                                        ? 'font-semibold text-[#065F46]'
-                                        : 'text-[#7C4D33]'
+                                        ? 'font-semibold text-[#285C47]'
+                                        : 'text-[#6E6759]'
                                     }`}
                                   >
                                     {alreadyDone
@@ -530,7 +530,7 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                                   onClick={() => handleSelectMember(kid, 'camera')}
                                   aria-label={`ถ่ายภาพเช็คอินของ ${kid.nickname}`}
                                   title={`เปิดกล้องถ่ายภาพส่งของ ${kid.nickname}`}
-                                  className="w-14 shrink-0 border-l border-[#FCE7F3] bg-[#FDF2F8] hover:bg-[#F472B6] text-[#DB2777] hover:text-white flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+                                  className="w-14 shrink-0 border-l border-[#DFD4BE] bg-[#F5F0E6] hover:bg-[#48826C] text-[#6B5A48] hover:text-white flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
                                 >
                                   <Camera className="w-5 h-5" />
                                   <span className="text-[10px] font-display font-semibold">กล้อง</span>
@@ -549,14 +549,14 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
             <div className="space-y-4">
               {/* When BOTH methods are enabled, let kid switch between Name+PIN and Camera right here too */}
               {pinAllowed && cameraAllowed && (
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#FDF2F8] border border-[#FBCFE8]">
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#EAF5EE] border border-[#B6DACA]">
                   <button
                     type="button"
                     onClick={() => setActiveStepMethod('pin')}
                     className={`min-h-[42px] px-3 py-2 rounded-xl text-xs @tablet:text-sm font-display font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       activeStepMethod === 'pin'
-                        ? 'bg-[#F472B6] text-white shadow-xs'
-                        : 'text-[#7C4D33] hover:text-[#4A2511]'
+                        ? 'bg-[#48826C] text-white shadow-xs'
+                        : 'text-[#356653] hover:text-[#24342D]'
                     }`}
                   >
                     <KeyRound className="w-4 h-4" />
@@ -567,8 +567,8 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                     onClick={() => setActiveStepMethod('camera')}
                     className={`min-h-[42px] px-3 py-2 rounded-xl text-xs @tablet:text-sm font-display font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       activeStepMethod === 'camera'
-                        ? 'bg-[#F472B6] text-white shadow-xs'
-                        : 'text-[#7C4D33] hover:text-[#4A2511]'
+                        ? 'bg-[#48826C] text-white shadow-xs'
+                        : 'text-[#356653] hover:text-[#24342D]'
                     }`}
                   >
                     <Camera className="w-4 h-4" />

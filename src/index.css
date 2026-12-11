@@ -5,18 +5,18 @@
   --font-sans: "IBM Plex Sans Thai", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", "Kanit", ui-monospace, monospace;
 
-  --color-cream-bg: #FAFDFB;
-  --color-lemon-bg: #F4FAF7;
-  --color-mint-border: #B7E4CE;
-  --color-mint-soft: #E8F8F0;
-  --color-forest-main: #14533D;
-  --color-pink-border: #F5D0E0;
-  --color-pink-soft: #FDF2F8;
-  --color-pink-mid: #F9A8D4;
-  --color-pink-main: #F472B6;
-  --color-pink-deep: #DB2777;
-  --color-cocoa: #1D2D26;
-  --color-cocoa-muted: #52645B;
+  --color-cream-bg: #FAF8F3;
+  --color-lemon-bg: #F4F5EE;
+  --color-mint-border: #B6DACA;
+  --color-mint-soft: #E5F4EC;
+  --color-forest-main: #48826C;
+  --color-pink-border: #DFD4BE;
+  --color-pink-soft: #F5F0E6;
+  --color-pink-mid: #C98765;
+  --color-pink-main: #84BDA5;
+  --color-pink-deep: #8D5F44;
+  --color-cocoa: #24342D;
+  --color-cocoa-muted: #586960;
 
   --container-tablet: 640px;
   --container-desktop: 1024px;
@@ -25,8 +25,8 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #F4FAF7;
-    color: #1D2D26;
+    background-color: #F4F5EE;
+    color: #24342D;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -40,9 +40,9 @@
 .pastel-canvas {
   background: var(
     --theme-canvas-gradient,
-    radial-gradient(circle at 86% 12%, #D7F3E5 0%, #EDF8F2 36%, #FDF2F6 74%, #FCEBF2 100%)
+    radial-gradient(circle at 86% 12%, #CBEBDD 0%, #E5F4EC 38%, #F7F3EA 74%, #EFEAE0 100%)
   );
-  background-color: var(--theme-canvas-bg, #F4FAF7);
+  background-color: var(--theme-canvas-bg, #F4F5EE);
   min-height: 100dvh;
   transition: background-color 0.45s ease;
 }
@@ -67,11 +67,11 @@
 @keyframes mode-blink {
   0%, 100% {
     opacity: 1;
-    box-shadow: 0 4px 18px rgba(20, 83, 61, 0.28), 0 0 0 2px rgba(20, 83, 61, 0.24);
+    box-shadow: 0 4px 18px rgba(72, 130, 108, 0.25), 0 0 0 2px rgba(72, 130, 108, 0.2);
   }
   50% {
-    opacity: 0.42;
-    box-shadow: 0 2px 8px rgba(20, 83, 61, 0.1), 0 0 0 0px rgba(20, 83, 61, 0);
+    opacity: 0.48;
+    box-shadow: 0 2px 8px rgba(72, 130, 108, 0.08), 0 0 0 0px rgba(72, 130, 108, 0);
   }
 }
 
