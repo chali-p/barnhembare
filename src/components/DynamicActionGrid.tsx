@@ -547,6 +547,34 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               </div>
             )}
 
+            {/* Single-line Pastel Mint Strip for Completed / Finished Activities */}
+            {hiddenCompletedActions.length > 0 && (
+              <div className="rounded-2xl bg-[#DDF9EE] border border-[#8CE3C8] px-3.5 py-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap shadow-xs">
+                <span className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#0F766E] shrink-0">
+                  <CheckCircle2 className="w-4 h-4 text-[#0D9488] shrink-0" />
+                  <span>กิจกรรมที่จบแล้ว:</span>
+                </span>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  {hiddenCompletedActions.map((item) => (
+                    <span
+                      key={item.action.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#B8F2DE] border border-[#6EE7B7] text-[#065F46] text-xs font-display font-bold shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                      <span>
+                        {item.action.shortLabel} ({item.total}/{item.total} คน)
+                      </span>
+                    </span>
+                  ))}
+                </div>
+                {openVisibleActions.length === 0 && schedule.upcomingHint && (
+                  <span className="text-xs text-[#0F766E]/80 font-medium shrink-0 ml-auto pl-2">
+                    {schedule.upcomingHint}
+                  </span>
+                )}
+              </div>
+            )}
+
             {isOverlappingActions && (
               <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2 text-xs text-[#92400E] font-display font-semibold flex items-center justify-between gap-2">
                 <span>
@@ -555,13 +583,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
               </div>
             )}
             {openVisibleActions.length > 0 ? (
-              <div
-                className={`grid gap-4 items-stretch ${
-                  openVisibleActions.length <= 1
-                    ? 'grid-cols-1'
-                    : 'grid-cols-1 @desktop:grid-cols-2'
-                }`}
-              >
+              <div className="grid grid-cols-1 gap-3.5 items-stretch">
                 {openVisibleActions.map((action) => {
                   const counts = getDoneCount(action.id);
                   const timing = evaluateActionCheckInTiming(clock, action);
@@ -587,9 +609,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                     >
                       {/* Action Header Banner */}
                       <div
-                        className={`group flex items-stretch ${
-                          isOverlappingActions ? 'flex-1 ' : ''
-                        }${
+                        className={`group flex items-center ${
                           isPrimaryForest
                             ? 'text-white'
                             : isOverlappingActions
@@ -921,32 +941,6 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                   <p className="text-sm text-[#52645B] mt-1">{schedule.upcomingHint}</p>
                 </div>
               )
-            )}
-
-            {/* Contrasting Berry-Pink Card for Completed / Finished Activities */}
-            {hiddenCompletedActions.length > 0 && (
-              <div className="bg-[#FDF2F8] border-2 border-[#F472B6] rounded-3xl p-4 @tablet:p-5 flex flex-col items-center justify-center text-center gap-2.5 shadow-[0_6px_20px_rgba(219,39,119,0.08)]">
-                <div className="inline-flex items-center gap-1.5 font-display font-bold text-base text-[#9D174D]">
-                  <CheckCircle2 className="w-5 h-5 text-[#DB2777] shrink-0" />
-                  <span>กิจกรรมที่จบไปแล้ว (เช็คอินครบทุกคนแล้ว!)</span>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {hiddenCompletedActions.map((item) => (
-                    <span
-                      key={item.action.id}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-2xl bg-[#BE185D] text-white text-xs @tablet:text-sm font-display font-bold shadow-xs"
-                    >
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        {item.action.shortLabel} ({item.total}/{item.total} คน) · จบแล้ว
-                      </span>
-                    </span>
-                  ))}
-                </div>
-                {openVisibleActions.length === 0 && schedule.upcomingHint && (
-                  <p className="text-xs text-[#9D174D]/85 mt-0.5">{schedule.upcomingHint}</p>
-                )}
-              </div>
             )}
 
             {/* Locked outside-window check-in buttons */}

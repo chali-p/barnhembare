@@ -84,6 +84,12 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
   const [error, setError] = useState('');
   const [shakeKey, setShakeKey] = useState(0);
   const [isSubmittingPhoto, setIsSubmittingPhoto] = useState(false);
+  const [recentConfirmation, setRecentConfirmation] = useState<{
+    memberId: string;
+    nickname: string;
+    timeString: string;
+  } | null>(null);
+  const [autoCloseSeconds, setAutoCloseSeconds] = useState<number | null>(null);
 
   useEffect(() => {
     setSelectedMember(initialMember ?? null);
@@ -91,7 +97,20 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
     setPin('');
     setError('');
     setIsSubmittingPhoto(false);
-  }, [action, initialMember, initialMethod]);
+    setRecentConfirmation(null);
+    setAutoCloseSeconds(null);
+    // Only reset modal session when switching to a different action (or opening/closing)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action?.id]);
+
+  useEffect(() => {
+    if (!initialMember) return;
+    setSelectedMember(initialMember);
+    setActiveStepMethod(initialMethod ?? 'pin');
+    setPin('');
+    setError('');
+    setAutoCloseSeconds(null);
+  }, [initialMember, initialMethod]);
 
   const verificationMode: VerificationMode = action
     ? permissions[action.id]?.verificationMode ?? 'pin'
@@ -109,6 +128,19 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
     }
   }, [verificationMode, selectedMember, activeStepMethod]);
 
+  // Countdown to auto-close only while resting on the member roster after a confirmation
+  useEffect(() => {
+    if (!action || selectedMember || autoCloseSeconds === null) return;
+    if (autoCloseSeconds <= 0) {
+      onClose();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoCloseSeconds((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [action, selectedMember, autoCloseSeconds, onClose]);
+
   const requiresCaretakerPin = Boolean(
     action?.caretakerAssistsJunior && selectedMember?.team === 'junior'
   );
@@ -120,8 +152,17 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
       ? isAdminOrCreatorPin(pin, adminPin)
       : pin === selectedMember.pin;
     if (isValidPin) {
-      void onConfirmCheckIn(selectedMember, requiresCaretakerPin, { method: 'pin' });
-      onClose();
+      const confirmedKid = selectedMember;
+      void onConfirmCheckIn(confirmedKid, requiresCaretakerPin, { method: 'pin' });
+      setSelectedMember(null);
+      setPin('');
+      setError('');
+      setRecentConfirmation({
+        memberId: confirmedKid.id,
+        nickname: confirmedKid.nickname,
+        timeString: clock.timeString,
+      });
+      setAutoCloseSeconds(20);
     } else {
       setError(
         requiresCaretakerPin
@@ -139,8 +180,8 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
     activeStepMethod,
     requiresCaretakerPin,
     adminPin,
+    clock.timeString,
     onConfirmCheckIn,
-    onClose,
   ]);
 
   if (!action || action.isLockedOutsideWindow) return null;
@@ -169,12 +210,18 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
   const handleSelectMember = (kid: Member, preferredMethod: 'pin' | 'camera') => {
     if (verificationMode === 'no_pin') {
       void onConfirmCheckIn(kid, false, { method: 'no_pin' });
-      onClose();
+      setRecentConfirmation({
+        memberId: kid.id,
+        nickname: kid.nickname,
+        timeString: clock.timeString,
+      });
+      setAutoCloseSeconds(20);
       return;
     }
     setSelectedMember(kid);
     setPin('');
     setError('');
+    setAutoCloseSeconds(null);
     if (verificationMode === 'camera') {
       setActiveStepMethod('camera');
     } else if (verificationMode === 'pin') {
@@ -186,14 +233,23 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
 
   const handleConfirmPhotoCheckIn = async (photoDataUrl: string, internetTimeText: string) => {
     if (!selectedMember || isSubmittingPhoto) return;
+    const confirmedKid = selectedMember;
     setIsSubmittingPhoto(true);
     try {
-      await onConfirmCheckIn(selectedMember, false, {
+      await onConfirmCheckIn(confirmedKid, false, {
         method: 'camera',
         photoDataUrl,
         internetTimeText,
       });
-      onClose();
+      setSelectedMember(null);
+      setPin('');
+      setError('');
+      setRecentConfirmation({
+        memberId: confirmedKid.id,
+        nickname: confirmedKid.nickname,
+        timeString: clock.timeString,
+      });
+      setAutoCloseSeconds(20);
     } finally {
       setIsSubmittingPhoto(false);
     }
@@ -217,8 +273,12 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="checkin-modal-title"
+      onClick={onClose}
     >
-      <div className="w-full @tablet:max-w-xl bg-white border-2 border-[#FCE7F3] rounded-t-3xl @tablet:rounded-3xl shadow-2xl max-h-[92%] flex flex-col overflow-hidden">
+      <div
+        className="w-full @tablet:max-w-xl bg-white border-2 border-[#FCE7F3] rounded-t-3xl @tablet:rounded-3xl shadow-2xl max-h-[92%] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Top Modal Header */}
         <div className="flex items-center justify-between gap-2.5 px-4 @tablet:px-5 py-3.5 @tablet:py-4 border-b border-[#FCE7F3] bg-[#FDF2F8]/70">
           <div className="flex items-center gap-2 min-w-0">
@@ -272,7 +332,43 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
         {/* Modal Body */}
         <div className="p-4 @tablet:p-5 overflow-y-auto flex-1">
           {!selectedMember ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              {/* Post-confirmation banner keeping the roster open for consecutive kids */}
+              {recentConfirmation && (
+                <div className="rounded-2xl bg-[#ECFDF5] border-2 border-[#34D399] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-display font-bold text-xs @tablet:text-sm text-[#065F46]">
+                        บันทึกเช็คอินของ {recentConfirmation.nickname} เรียบร้อยแล้ว ({recentConfirmation.timeString} น.)
+                      </p>
+                      <p className="text-[11px] text-[#047857]">
+                        ค้างหน้ารายชื่อไว้ให้คนถัดไปแตะต่อได้ทันที
+                        {autoCloseSeconds !== null ? ` · ปิดอัตโนมัติใน ${autoCloseSeconds} วิ` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {autoCloseSeconds !== null && (
+                      <button
+                        type="button"
+                        onClick={() => setAutoCloseSeconds(null)}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-[#6EE7B7] text-[#065F46] hover:bg-[#D1FAE5] text-xs font-display font-semibold cursor-pointer transition-colors"
+                      >
+                        ค้างหน้านี้ต่อ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-3 py-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-display font-bold cursor-pointer transition-colors"
+                    >
+                      ปิดหน้าต่าง
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Verification mode indicator banner when camera or no_pin is enabled */}
               {verificationMode === 'no_pin' && (
                 <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2.5 flex items-center gap-2 text-xs text-[#78350F]">
@@ -365,12 +461,16 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
 
                           const disabled = alreadyDone || missingUniform;
 
+                          const isJustConfirmed = recentConfirmation?.memberId === kid.id;
+
                           return (
                             <div
                               key={kid.id}
                               className={`flex items-stretch rounded-2xl border overflow-hidden transition-all ${
-                                alreadyDone
-                                  ? 'bg-[#FDF2F8]/60 border-[#FCE7F3] opacity-70'
+                                isJustConfirmed
+                                  ? 'bg-[#D1FAE5] border-[#10B981] ring-2 ring-[#34D399]'
+                                  : alreadyDone
+                                  ? 'bg-[#ECFDF5] border-[#6EE7B7]'
                                   : missingUniform
                                   ? 'bg-[#FFFBEB] border-[#FDE68A] opacity-75'
                                   : 'bg-white border-[#FBCFE8] hover:border-[#F472B6] shadow-xs'
@@ -399,15 +499,23 @@ export const ActionCheckInModal: React.FC<ActionCheckInModalProps> = ({
                                       {kid.nickname}
                                     </span>
                                     {alreadyDone && (
-                                      <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                                      <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
                                     )}
                                     {missingUniform && !alreadyDone && (
                                       <Lock className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
                                     )}
                                   </div>
-                                  <p className="text-[11px] text-[#7C4D33] truncate mt-0.5">
+                                  <p
+                                    className={`text-[11px] truncate mt-0.5 ${
+                                      alreadyDone
+                                        ? 'font-semibold text-[#065F46]'
+                                        : 'text-[#7C4D33]'
+                                    }`}
+                                  >
                                     {alreadyDone
-                                      ? 'เช็คอินแล้ว'
+                                      ? isJustConfirmed
+                                        ? 'เพิ่งเช็คอินสำเร็จ ✓'
+                                        : 'เช็คอินแล้ว'
                                       : missingUniform
                                       ? 'ต้องตรวจชุดก่อน'
                                       : kid.fullName}

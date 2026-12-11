@@ -791,6 +791,7 @@ export default function App() {
       setToastMessage(
         `${member.nickname} บันทึก "${targetAction.shortLabel}" เวลา ${clock.timeString} น.${fineText}`
       );
+      setPreselectedCheckIn(null);
 
       // Zero-login auto-sync to shared Google Sheet (with crisp photo if captured)
       if (hasZeroLoginWebhook) {
