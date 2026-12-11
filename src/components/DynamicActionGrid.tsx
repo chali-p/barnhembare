@@ -551,8 +551,8 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
 
             {/* Single-line Pastel Mint Strip for Completed / Finished Activities */}
             {hiddenCompletedActions.length > 0 && (
-              <div className="rounded-2xl bg-[#DDF2E7] border border-[#9FD5BC] px-3.5 py-2 flex items-center gap-2 overflow-x-auto whitespace-nowrap shadow-xs">
-                <span className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#2A5C48] shrink-0">
+              <div className="rounded-2xl bg-[#DDF2E7] border border-[#9FD5BC] px-3.5 py-2 flex items-center gap-2 overflow-hidden shadow-xs">
+                <span className="inline-flex items-center gap-1.5 text-xs @tablet:text-sm font-display font-bold text-[#2A5C48] shrink-0 whitespace-nowrap">
                   <CheckCircle2 className="w-4 h-4 text-[#48826C] shrink-0" />
                   <span>กิจกรรมที่จบแล้ว:</span>
                 </span>
@@ -560,7 +560,7 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                   {hiddenCompletedActions.map((item) => (
                     <span
                       key={item.action.id}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#C4EAD8] border border-[#84C9AB] text-[#1F4B3A] text-xs font-display font-bold shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#C4EAD8] border border-[#84C9AB] text-[#1F4B3A] text-xs font-display font-bold shrink-0 whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#3B7761] shrink-0" />
                       <span>
@@ -570,7 +570,10 @@ export const DynamicActionGrid: React.FC<DynamicActionGridProps> = ({
                   ))}
                 </div>
                 {openVisibleActions.length === 0 && schedule.upcomingHint && (
-                  <span className="text-xs text-[#2A5C48]/80 font-medium shrink-0 ml-auto pl-2">
+                  <span
+                    className="text-xs text-[#2A5C48]/80 font-medium truncate min-w-0 flex-1 text-right pl-2"
+                    title={schedule.upcomingHint}
+                  >
                     {schedule.upcomingHint}
                   </span>
                 )}

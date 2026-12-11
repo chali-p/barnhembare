@@ -3177,13 +3177,17 @@ export default function App() {
           <FestivalAmbientBackdrop festival={festivalInfo.theme} />
 
           {/* Top-right hidden 3-tap hotspot for Creator Login */}
-          <div className="fixed top-2.5 right-2.5 z-30">
+          <div
+            className={`fixed ${
+              creatorCornerButtonVisible ? 'top-2.5 right-2.5 z-40' : 'top-0 right-0 z-10'
+            }`}
+          >
             {!creatorCornerButtonVisible ? (
               <button
                 type="button"
                 onClick={handleCreatorCornerTap}
                 aria-label="พื้นที่มุมขวาบน"
-                className="w-16 h-16 rounded-2xl bg-transparent cursor-default focus:outline-none"
+                className="w-7 h-7 rounded-bl-xl bg-transparent cursor-default focus:outline-none"
               />
             ) : (
               <div className="flex items-center gap-1 bg-white/95 backdrop-blur-xs border-2 border-[#FCD34D] rounded-2xl p-1 shadow-lg">
@@ -3212,7 +3216,7 @@ export default function App() {
           </div>
 
           <div
-            className={`relative z-10 w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
+            className={`relative z-20 w-full max-w-6xl mx-auto px-3.5 @tablet:px-6 my-auto transition-all duration-200 ${
               !isBearExpanded
                 ? 'py-3 @tablet:py-6'
                 : 'py-4 @tablet:py-6'

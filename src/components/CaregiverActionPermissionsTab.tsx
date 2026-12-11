@@ -140,7 +140,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
 
   useEffect(() => {
     if (unlocked || pin.length !== 4) return;
-    const matchedCaregiver = caregivers.find((c) => c.pin === pin);
+    const matchedCaregiver = caregivers.find((c) => (c.pin ?? '').trim() === pin);
     if (isAdminOrCreatorPin(pin, adminPin) || matchedCaregiver) {
       setUnlocked(true);
       setUnlockedBy(
@@ -191,6 +191,47 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     }
     return grouped;
   }, [allActionDefinitions, customActionMap, permissions]);
+
+  // Group school actions into Morning / Evening / Night (+ Always custom) matching kid zone!
+  const schoolGroupedSections = useMemo(() => {
+    if (zoneFilter !== 'school') return [];
+    const sections: {
+      id: SchoolTimePeriod | 'always';
+      emoji: string;
+      label: string;
+      timeHint: string;
+      items: ActionDefinition[];
+    }[] = SCHOOL_PERIOD_ORDER.map((periodId) => ({
+      id: periodId,
+      emoji: SCHOOL_PERIOD_GROUPS[periodId].emoji,
+      label: SCHOOL_PERIOD_GROUPS[periodId].label,
+      timeHint: SCHOOL_PERIOD_GROUPS[periodId].timeHint,
+      items: [],
+    }));
+    const alwaysItems: ActionDefinition[] = [];
+
+    for (const def of actionsByZone.school) {
+      const ca = def.isCustom ? customActionMap.get(def.id) : undefined;
+      const p = getActionSchoolPeriod(def, ca);
+      if (p === 'always') {
+        alwaysItems.push(def);
+      } else {
+        const target = sections.find((s) => s.id === p);
+        if (target) target.items.push(def);
+      }
+    }
+
+    if (alwaysItems.length > 0) {
+      sections.push({
+        id: 'always',
+        emoji: '✨',
+        label: 'ปุ่มเพิ่มเติมที่แสดงตลอด 24 ชม.',
+        timeHint: 'แสดงทุกช่วงเวลา',
+        items: alwaysItems,
+      });
+    }
+    return sections;
+  }, [zoneFilter, actionsByZone.school, customActionMap]);
 
   const getPermissionOrDefault = (actionId: ActionId): ActionPermission =>
     permissions[actionId] ?? {
@@ -432,17 +473,30 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
 
   if (!unlocked) {
     return (
-      <div className="max-w-sm mx-auto py-4 space-y-5 text-center">
-        <div className="space-y-1.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#E8F8F0] border-2 border-[#6EE7B7] text-[#0E5A44] flex items-center justify-center mx-auto">
+      <div className="max-w-md mx-auto py-4 space-y-5 text-center">
+        <div className="space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-[#EAF5EE] border-2 border-[#B6DACA] text-[#48826C] flex items-center justify-center mx-auto">
             <SlidersHorizontal className="w-6 h-6" />
           </div>
-          <h3 className="font-display font-bold text-base @tablet:text-lg text-[#1D2D26]">
-            ตั้งค่าปุ่มคำสั่งทั้งหมด (สำหรับพี่เลี้ยงทุกคน)
+          <h3 className="font-display font-bold text-base @tablet:text-lg text-[#24342D]">
+            ตั้งค่าปุ่มคำสั่งทั้งหมด (พี่เลี้ยงแก้ไขได้ทุกคน)
           </h3>
-          <p className="text-xs text-[#52645B]">
-            กรอกรหัส PIN พี่เลี้ยง 4 หลักของท่าน เพื่อเลือกชื่อ เลือกวัน เลือกบทลงโทษ และตั้งค่าปุ่มคำสั่ง
+          <p className="text-xs text-[#586960]">
+            กรอกรหัส PIN 4 หลักของพี่เลี้ยงท่านใดก็ได้ (หรือผู้จัดการ) เพื่อแก้ไขเวลา วันใช้งาน บทลงโทษ และสิทธิ์ปุ่มคำสั่ง
           </p>
+          {caregivers.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+              {caregivers.map((cg) => (
+                <span
+                  key={cg.id}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EAF5EE] border border-[#B6DACA] text-[#2E5E4B] text-[11px] font-display font-semibold"
+                >
+                  <span>{cg.emoji}</span>
+                  <span>{cg.nickname}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <PinPad
@@ -519,13 +573,13 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 onClick={() => handleToggleActionEnabled(def)}
                 className={`min-h-[28px] px-2.5 py-0.5 rounded-xl border text-[11px] font-display font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
                   isEnabled
-                    ? 'bg-[#0E5A44] border-[#0E5A44] text-white hover:opacity-90'
+                    ? 'bg-[#48826C] border-[#48826C] text-white hover:opacity-90'
                     : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <span
                   className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
-                    isEnabled ? 'bg-white border-white text-[#0E5A44]' : 'bg-white border-slate-400'
+                    isEnabled ? 'bg-white border-white text-[#48826C]' : 'bg-white border-slate-400'
                   }`}
                 >
                   {isEnabled && <Check className="w-2.5 h-2.5" />}
@@ -537,7 +591,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
               </h4>
             </div>
 
-            <div className="text-xs font-semibold text-[#0E5A44] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <div className="text-xs font-semibold text-[#48826C] tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>เวลากติกา: {ruleDisplayTime}</span>
               {def.isCustom && (
                 <span className="px-1.5 py-0.5 rounded-md bg-[#FDF2F8] border border-[#FBCFE8] text-[#9D174D] text-[10px]">
@@ -558,8 +612,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
               }
               className={`min-h-[32px] px-2.5 rounded-xl border text-[11px] font-display font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                 editingActionId === actionId
-                  ? 'bg-[#0E5A44] border-[#0E5A44] text-white'
-                  : 'bg-white hover:bg-[#FFFBEB] border-[#B7E4CE] text-[#0E5A44]'
+                  ? 'bg-[#48826C] border-[#48826C] text-white'
+                  : 'bg-white hover:bg-[#FFFBEB] border-[#B7E4CE] text-[#48826C]'
               }`}
             >
               <Edit3 className="w-3 h-3 shrink-0" />
@@ -610,7 +664,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 editingActionId === actionId ? cancelEditAction() : startEditAction(def)
               }
               title="แตะเพื่อเลือกวันใช้งานหรือเปลี่ยนเวลา"
-              className="px-2.5 py-1 rounded-xl bg-[#F4FBF7] hover:bg-[#E6F4ED] border border-[#B7E4CE] text-[11px] font-display font-semibold text-[#0E5A44] inline-flex items-center gap-1 cursor-pointer transition-colors"
+              className="px-2.5 py-1 rounded-xl bg-[#F4FBF7] hover:bg-[#E6F4ED] border border-[#B7E4CE] text-[11px] font-display font-semibold text-[#48826C] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
               <CalendarDays className="w-3.5 h-3.5 text-[#059669] shrink-0" />
               <span>วัน: {daySummaryLabel}</span>
@@ -643,7 +697,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           {editingActionId === actionId && (
             <div className="rounded-2xl bg-[#F4FBF7] border-2 border-[#6EE7B7] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display font-bold text-xs text-[#0E5A44] inline-flex items-center gap-1.5">
+                <span className="font-display font-bold text-xs text-[#48826C] inline-flex items-center gap-1.5">
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>ตั้งค่าเวลา · เลือกวัน · เลือกบทลงโทษ</span>
                 </span>
@@ -680,7 +734,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                   onChange={(e) => setEditLabel(e.target.value)}
                   maxLength={def.isCustom ? 80 : 100}
                   placeholder="ระบุชื่อปุ่มคำสั่ง"
-                  className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                  className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C]"
                 />
               </div>
 
@@ -694,7 +748,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                   onChange={(e) => setEditDescription(e.target.value)}
                   maxLength={def.isCustom ? 160 : 200}
                   placeholder="ระบุรายละเอียดข้อความที่จะแสดงบนปุ่ม"
-                  className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44] resize-none"
+                  className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C] resize-none"
                 />
               </div>
 
@@ -713,7 +767,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         setEditTimeWindowLabel(`${nextStart}–${editEndTime} น.`);
                       }
                     }}
-                    className="w-full h-9 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                    className="w-full h-9 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C]"
                   />
                 </div>
                 <div>
@@ -730,7 +784,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         setEditTimeWindowLabel(`${editStartTime}–${nextEnd} น.`);
                       }
                     }}
-                    className="w-full h-9 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                    className="w-full h-9 px-2.5 rounded-xl bg-white border border-[#B7E4CE] font-mono text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C]"
                   />
                 </div>
               </div>
@@ -775,7 +829,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     onChange={(e) =>
                       setEditScheduleType(e.target.value as CustomActionScheduleType)
                     }
-                    className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                    className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C]"
                   >
                     <option value="school_weekdays">🏫 เฉพาะวันไปโรงเรียน</option>
                     <option value="weekends_holidays">🏖️ เฉพาะวันหยุด / วันหยุดสุดสัปดาห์</option>
@@ -794,7 +848,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     onChange={(e) => setEditTimeWindowLabel(e.target.value)}
                     maxLength={80}
                     placeholder="เช่น 18:30 – 21:00 น."
-                    className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#0E5A44]"
+                    className="w-full h-9 px-3 rounded-xl bg-white border border-[#B7E4CE] text-xs text-[#1D2D26] focus:outline-none focus:border-[#48826C]"
                   />
                 </div>
               )}
@@ -812,7 +866,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 <button
                   type="button"
                   onClick={() => saveEditAction(def)}
-                  className="min-h-[34px] px-3.5 rounded-xl bg-[#0E5A44] hover:opacity-95 text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[34px] px-3.5 rounded-xl bg-[#48826C] hover:opacity-95 text-white text-xs font-display font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>บันทึกการแก้ไข</span>
@@ -823,7 +877,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
 
           {/* Verification Method Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-[#F4FBF7] border border-[#B7E4CE]">
-            <span className="text-[11px] font-display font-semibold text-[#0E5A44] inline-flex items-center gap-1">
+            <span className="text-[11px] font-display font-semibold text-[#48826C] inline-flex items-center gap-1">
               <Camera className="w-3 h-3 text-[#059669]" />
               <span>วิธียืนยัน:</span>
             </span>
@@ -849,8 +903,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     onClick={() => setVerificationMode(actionId, id)}
                     className={`px-2 py-1 rounded-md text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#0E5A44] text-white'
-                        : 'text-[#52645B] hover:text-[#0E5A44]'
+                        ? 'bg-[#48826C] text-white'
+                        : 'text-[#52645B] hover:text-[#48826C]'
                     }`}
                   >
                     <Icon className="w-3 h-3 shrink-0" />
@@ -872,7 +926,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                   type="button"
                   onClick={() => switchPermissionMode(actionId, 'team')}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    perm.mode === 'team' ? 'bg-[#0E5A44] text-white' : 'text-[#0E5A44]/80'
+                    perm.mode === 'team' ? 'bg-[#48826C] text-white' : 'text-[#48826C]/80'
                   }`}
                 >
                   ตามทีม
@@ -881,7 +935,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                   type="button"
                   onClick={() => switchPermissionMode(actionId, 'individual')}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    perm.mode === 'individual' ? 'bg-[#0E5A44] text-white' : 'text-[#0E5A44]/80'
+                    perm.mode === 'individual' ? 'bg-[#48826C] text-white' : 'text-[#48826C]/80'
                   }`}
                 >
                   เลือกชื่อรายบุคคล
@@ -900,7 +954,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                       onClick={() => togglePermissionTeam(actionId, team)}
                       className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border-2 text-xs font-display font-semibold transition-colors cursor-pointer ${
                         checked
-                          ? 'bg-[#E8F8F0] border-[#0E5A44] text-[#0E5A44]'
+                          ? 'bg-[#E8F8F0] border-[#48826C] text-[#48826C]'
                           : 'bg-white border-slate-200 text-slate-500 hover:border-[#B7E4CE]'
                       }`}
                     >
@@ -926,7 +980,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                           allowedMemberIds: members.map((m) => m.id),
                         })
                       }
-                      className="text-xs font-semibold text-[#0E5A44] hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#48826C] hover:underline cursor-pointer"
                     >
                       เลือกทุกคน
                     </button>
@@ -958,7 +1012,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                         onClick={() => togglePermissionMember(actionId, m.id)}
                         className={`min-h-[32px] px-2.5 py-1 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                           checked
-                            ? 'bg-[#0E5A44] border-[#0E5A44] text-white'
+                            ? 'bg-[#48826C] border-[#48826C] text-white'
                             : 'bg-[#F4FBF7] border-[#B7E4CE] text-[#1D2D26] hover:bg-[#E6F4ED]'
                         }`}
                       >
@@ -976,47 +1030,6 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
     );
   };
 
-  // Group school actions into Morning / Evening / Night (+ Always custom) matching kid zone!
-  const schoolGroupedSections = useMemo(() => {
-    if (zoneFilter !== 'school') return [];
-    const sections: {
-      id: SchoolTimePeriod | 'always';
-      emoji: string;
-      label: string;
-      timeHint: string;
-      items: ActionDefinition[];
-    }[] = SCHOOL_PERIOD_ORDER.map((periodId) => ({
-      id: periodId,
-      emoji: SCHOOL_PERIOD_GROUPS[periodId].emoji,
-      label: SCHOOL_PERIOD_GROUPS[periodId].label,
-      timeHint: SCHOOL_PERIOD_GROUPS[periodId].timeHint,
-      items: [],
-    }));
-    const alwaysItems: ActionDefinition[] = [];
-
-    for (const def of actionsByZone.school) {
-      const ca = def.isCustom ? customActionMap.get(def.id) : undefined;
-      const p = getActionSchoolPeriod(def, ca);
-      if (p === 'always') {
-        alwaysItems.push(def);
-      } else {
-        const target = sections.find((s) => s.id === p);
-        if (target) target.items.push(def);
-      }
-    }
-
-    if (alwaysItems.length > 0) {
-      sections.push({
-        id: 'always',
-        emoji: '✨',
-        label: 'ปุ่มเพิ่มเติมที่แสดงตลอด 24 ชม.',
-        timeHint: 'แสดงทุกช่วงเวลา',
-        items: alwaysItems,
-      });
-    }
-    return sections;
-  }, [zoneFilter, actionsByZone.school, customActionMap]);
-
   return (
     <div className="space-y-4">
       {/* Header Banner matching Kid Command Zone */}
@@ -1024,7 +1037,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-display font-bold text-sm @tablet:text-base text-[#1D2D26] inline-flex items-center gap-1.5">
-              <SlidersHorizontal className="w-4 h-4 text-[#0E5A44] shrink-0" />
+              <SlidersHorizontal className="w-4 h-4 text-[#48826C] shrink-0" />
               <span>ตั้งค่าปุ่มคำสั่งพี่เลี้ยง ({allActionDefinitions.length} ปุ่ม)</span>
             </h3>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl bg-white border border-[#6EE7B7] text-[#047857] text-[11px] font-semibold">
@@ -1056,7 +1069,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           <button
             type="button"
             onClick={() => onOpenAddCustomAction(zoneFilter === 'school' ? 'school' : 'holiday')}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0E5A44] hover:opacity-95 text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#48826C] hover:opacity-95 text-white font-display font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>เพิ่มปุ่มคำสั่ง</span>
@@ -1095,8 +1108,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 onClick={() => setZoneFilter(zoneMeta.id)}
                 className={`min-h-[34px] px-3 @tablet:px-3.5 py-1.5 rounded-full text-xs @tablet:text-[13px] font-display inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
-                    : 'bg-[#E6F4ED] text-[#0E5A44]/75 hover:text-[#0E5A44] font-semibold'
+                    ? 'bg-[#48826C] text-white font-bold shadow-xs'
+                    : 'bg-[#E6F4ED] text-[#48826C]/75 hover:text-[#48826C] font-semibold'
                 }`}
               >
                 <span>{zoneMeta.shortLabel}</span>
@@ -1108,7 +1121,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
           })}
         </div>
 
-        <span className="px-2.5 py-1 rounded-xl text-[11px] font-display font-semibold bg-[#E8F8F0] border border-[#B7E4CE] text-[#0E5A44]">
+        <span className="px-2.5 py-1 rounded-xl text-[11px] font-display font-semibold bg-[#E8F8F0] border border-[#B7E4CE] text-[#48826C]">
           {currentModeBadge}
         </span>
       </div>
@@ -1118,11 +1131,11 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#B7E4CE]/70">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-display font-bold bg-[#0E5A44] text-white">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-display font-bold bg-[#48826C] text-white">
                 <span>{activeZoneMeta.emoji}</span>
                 <span>{activeZoneMeta.title}</span>
               </span>
-              <span className="text-xs font-mono font-bold text-[#0E5A44]">
+              <span className="text-xs font-mono font-bold text-[#48826C]">
                 เปิดอยู่ {enabledCount} / {zoneDefs.length} ปุ่ม
               </span>
             </div>
@@ -1137,8 +1150,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                 onClick={() => setSchoolPeriodFilter('all')}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-display font-semibold cursor-pointer transition-colors ${
                   schoolPeriodFilter === 'all'
-                    ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
-                    : 'text-[#0E5A44]/80 hover:text-[#0E5A44]'
+                    ? 'bg-[#48826C] text-white font-bold shadow-xs'
+                    : 'text-[#48826C]/80 hover:text-[#48826C]'
                 }`}
               >
                 ทั้งหมด ({actionsByZone.school.length})
@@ -1155,8 +1168,8 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
                     onClick={() => setSchoolPeriodFilter(periodId)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-display font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-[#0E5A44] text-white font-bold shadow-xs'
-                        : 'text-[#0E5A44]/80 hover:text-[#0E5A44]'
+                        ? 'bg-[#48826C] text-white font-bold shadow-xs'
+                        : 'text-[#48826C]/80 hover:text-[#48826C]'
                     }`}
                   >
                     {meta.emoji} {meta.label} ({count})
@@ -1184,7 +1197,7 @@ export const CaregiverActionPermissionsTab: React.FC<CaregiverActionPermissionsT
               .map((sec) => (
                 <div key={sec.id} className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                    <div className="inline-flex items-center gap-2 text-xs @tablet:text-sm font-display font-bold text-[#0E5A44]">
+                    <div className="inline-flex items-center gap-2 text-xs @tablet:text-sm font-display font-bold text-[#48826C]">
                       <span>{sec.emoji}</span>
                       <span>
                         {sec.label} ({sec.items.length} ปุ่ม)

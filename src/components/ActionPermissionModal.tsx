@@ -99,7 +99,7 @@ export const ActionPermissionModal: React.FC<ActionPermissionModalProps> = ({
 
   useEffect(() => {
     if (!action || unlocked || pin.length !== 4) return;
-    const matchedCaregiver = caregivers.find((c) => c.pin === pin);
+    const matchedCaregiver = caregivers.find((c) => (c.pin ?? '').trim() === pin);
     if (isAdminOrCreatorPin(pin, adminPin) || matchedCaregiver) {
       setUnlocked(true);
       setUnlockedBy(

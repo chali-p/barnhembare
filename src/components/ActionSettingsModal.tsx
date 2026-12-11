@@ -59,21 +59,21 @@ export const ActionSettingsModal: React.FC<ActionSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[92vh] bg-[#FAFCFB] border-2 border-[#B7E4CE] rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto"
+        className="w-full max-w-4xl max-h-[92vh] bg-[#FCFBF7] border-2 border-[#B6DACA] rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-4 @tablet:px-6 py-3.5 bg-[#E8F8F0] border-b border-[#B7E4CE] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 @tablet:px-6 py-3.5 bg-[#EAF5EE] border-b border-[#B6DACA] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-white border border-[#B7E4CE] text-[#0E5A44] flex items-center justify-center shrink-0 shadow-xs">
+            <div className="w-10 h-10 rounded-2xl bg-[#FCFBF7] border border-[#B6DACA] text-[#48826C] flex items-center justify-center shrink-0 shadow-xs">
               <Settings className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display font-bold text-base @tablet:text-lg text-[#1D2D26] truncate">
+              <h2 className="font-display font-bold text-base @tablet:text-lg text-[#24342D] truncate">
                 ตั้งค่าปุ่มคำสั่ง (วันไปโรงเรียน · วันหยุด · วันหยุดสุดสัปดาห์)
               </h2>
-              <p className="text-[11px] @tablet:text-xs text-[#52645B] truncate">
-                จัดหมวดหมู่เหมือนหน้าเด็ก · เลือกเปิด-ปิด เลือกชื่อ เลือกวัน และบทลงโทษได้ทันที
+              <p className="text-[11px] @tablet:text-xs text-[#586960] truncate">
+                พี่เลี้ยงทุกคนเข้าตั้งค่าได้ · เลือกเปิด-ปิด เลือกชื่อ เลือกวัน และบทลงโทษได้ทันที
               </p>
             </div>
           </div>
@@ -82,7 +82,7 @@ export const ActionSettingsModal: React.FC<ActionSettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="ปิดหน้าต่างตั้งค่าปุ่มคำสั่ง"
-            className="min-h-[40px] min-w-[40px] rounded-2xl hover:bg-white text-[#1D2D26] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            className="min-h-[40px] min-w-[40px] rounded-2xl hover:bg-[#FCFBF7] text-[#24342D] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
