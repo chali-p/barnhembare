@@ -18,6 +18,7 @@ import {
   ActionPenaltyType,
   ActionPermission,
   AppSettings,
+  BearEyeQuickLinks,
   Caregiver,
   CaregiverLeaveRequest,
   CaregiverLeaveStatus,
@@ -47,6 +48,11 @@ import {
   TeamId,
   VerificationMode,
 } from '../types/routine';
+import {
+  BEAR_EYE_FIRESTORE_FIELD_MAP,
+  BEAR_EYE_QUICK_LINK_KEYS,
+  sanitizeQuickLinkUrl,
+} from '../utils/quickLinks';
 import { sanitizeActionScheduleDays } from '../utils/scheduleEngine';
 
 export const HOUSEHOLD_ID = 'baan-nong-mee';
@@ -149,6 +155,12 @@ export async function saveHouseConfigToCloud(settings: AppSettings): Promise<voi
     googleSheetTitle: clip(settings.googleSheetTitle, 120),
     googleSheetUrl: clip(settings.googleSheetUrl, 300),
     googleSheetWebhookUrl: clip(settings.googleSheetWebhookUrl, 300),
+    ...Object.fromEntries(
+      BEAR_EYE_QUICK_LINK_KEYS.map((key) => [
+        BEAR_EYE_FIRESTORE_FIELD_MAP[key],
+        sanitizeQuickLinkUrl(settings.bearEyeQuickLinks?.[key]),
+      ])
+    ),
     updatedAt: serverTimestamp(),
   };
 
@@ -1383,6 +1395,21 @@ export function subscribeToHouseholdRealtime(handlers: HouseholdRealtimeHandlers
         }
         if (typeof d.googleSheetWebhookUrl === 'string') {
           patch.googleSheetWebhookUrl = d.googleSheetWebhookUrl;
+        }
+        const loadedLinks: BearEyeQuickLinks = {};
+        let hasAnyQuickLinkField = false;
+        for (const key of BEAR_EYE_QUICK_LINK_KEYS) {
+          const firestoreField = BEAR_EYE_FIRESTORE_FIELD_MAP[key];
+          if (typeof d[firestoreField] === 'string') {
+            hasAnyQuickLinkField = true;
+            const cleaned = sanitizeQuickLinkUrl(d[firestoreField]);
+            if (cleaned) {
+              loadedLinks[key] = cleaned;
+            }
+          }
+        }
+        if (hasAnyQuickLinkField) {
+          patch.bearEyeQuickLinks = loadedLinks;
         }
         handlers.onConfig(patch);
       },

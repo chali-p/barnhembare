@@ -98,6 +98,30 @@
           "type": "string",
           "maxLength": 300
         },
+        "bearEyeLinkMorning": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bearEyeLinkPurchase": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bearEyeLinkHealth": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bearEyeLinkAttendance": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bearEyeLinkLeave": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "bearEyeLinkSettings": {
+          "type": "string",
+          "maxLength": 300
+        },
         "mockTimeEnabled": {
           "type": "boolean"
         },
@@ -1294,6 +1318,259 @@
         }
       },
       "required": ["role"]
+    },
+    "UserV2": {
+      "title": "UserV2",
+      "description": "Registered LINE OA Rich Menu user with unique 4-digit PIN and role (kid or staff).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["kid", "staff"],
+          "maxLength": 12
+        },
+        "pin": {
+          "type": "string",
+          "pattern": "^[0-9]{4}$",
+          "maxLength": 4
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "nickname", "role", "pin", "createdAt"]
+    },
+    "SystemSettingsV2": {
+      "title": "SystemSettingsV2",
+      "description": "LINE OA kid feature availability and allowed wakeup days configured by staff.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["kid_controls"],
+          "maxLength": 24
+        },
+        "wakeupAllowedMode": {
+          "type": "string",
+          "enum": ["sunday_only", "everyday", "custom_days"],
+          "maxLength": 24
+        },
+        "wakeupAllowedDays": {
+          "type": "array"
+        },
+        "wakeupEnabled": {
+          "type": "boolean"
+        },
+        "shoppingEnabled": {
+          "type": "boolean"
+        },
+        "healthEnabled": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "wakeupAllowedMode",
+        "wakeupAllowedDays",
+        "wakeupEnabled",
+        "shoppingEnabled",
+        "healthEnabled",
+        "updatedAt"
+      ]
+    },
+    "MorningCheckInV2": {
+      "title": "MorningCheckInV2",
+      "description": "Child morning wake-up check-in submitted via LINE OA (?page=wakeup).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "wakeUpTime": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "nickname", "wakeUpTime", "dateKey", "createdAt"]
+    },
+    "SupplyRequestV2": {
+      "title": "SupplyRequestV2",
+      "description": "Child supply purchase request submitted via LINE OA (?page=shopping).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "itemName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "quantity": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "estimatedPrice": {
+          "type": "number"
+        },
+        "receiptImageUrl": {
+          "type": "string",
+          "maxLength": 140000
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "timeString": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "purchased"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "nickname",
+        "itemName",
+        "quantity",
+        "dateKey",
+        "timeString",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HealthLogV2": {
+      "title": "HealthLogV2",
+      "description": "Child monthly health log submitted via LINE OA (?page=health).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "userId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "heightCm": {
+          "type": "number"
+        },
+        "symptoms": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "monthKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "maxLength": 7
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "timeString": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "nickname",
+        "weightKg",
+        "heightCm",
+        "monthKey",
+        "dateKey",
+        "timeString",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1356,6 +1633,26 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Admin role allowlist keyed by Firebase Auth UID."
+    },
+    "/users_v2/{userId}": {
+      "schema": { "$ref": "#/entities/UserV2" },
+      "description": "Registered LINE OA Rich Menu users (kids and staff) with 4-digit PIN."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettingsV2" },
+      "description": "LINE OA Rich Menu kid button toggles and allowed morning check-in days."
+    },
+    "/morning_checkins_v2/{checkinId}": {
+      "schema": { "$ref": "#/entities/MorningCheckInV2" },
+      "description": "Child morning wake-up check-in logs via LINE OA."
+    },
+    "/supply_requests_v2/{requestId}": {
+      "schema": { "$ref": "#/entities/SupplyRequestV2" },
+      "description": "Child supply purchase requests and optional compressed receipts via LINE OA."
+    },
+    "/health_logs_v2/{logId}": {
+      "schema": { "$ref": "#/entities/HealthLogV2" },
+      "description": "Child monthly health logs via LINE OA."
     }
   }
 }

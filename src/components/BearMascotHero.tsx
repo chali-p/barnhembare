@@ -21,6 +21,7 @@ export interface BearMascotSvgProps {
   onOpenCaregiverModal: () => void;
   onOpenFestivalPicker: () => void;
   onOpenDrivingOt?: () => void;
+  onOpenRightEyeQuickLinks?: () => void;
   onSecretMockTimeTrigger: () => void;
   onSecretAdminTrigger: () => void;
 }
@@ -47,6 +48,7 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
   onOpenCaregiverModal,
   onOpenFestivalPicker,
   onOpenDrivingOt,
+  onOpenRightEyeQuickLinks,
   onSecretMockTimeTrigger,
   onSecretAdminTrigger,
 }) => {
@@ -109,7 +111,7 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
         primaryBirthday
           ? `วันเกิด ${primaryBirthday.member.nickname} อายุ ${primaryBirthday.age} ปี`
           : festival.name
-      }) นั่งอยู่ ใช้ไม้คฑาจิ้มที่ท้องเพื่อเปิด/ปิดปุ่มคำสั่ง แตะหูซ้ายเพื่อเปลี่ยนธีมเทศกาล แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
+      }) นั่งอยู่ ใช้ไม้คฑาจิ้มที่ท้องเพื่อเปิด/ปิดปุ่มคำสั่ง แตะดวงตาข้างขวาเพื่อเปิดศูนย์รวม 6 เมนูและลิงก์ด่วน แตะหูซ้ายเพื่อเปลี่ยนธีมเทศกาล แตะอุ้งเท้าขวาเพื่อเปิดวิธีใช้`}
     >
       {/* Soft shadow cushion underneath sitting bear */}
       <ellipse
@@ -535,12 +537,6 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
         <circle cx="86.2" cy="78" r="2" fill="#FFFFFF" />
       </g>
 
-      {/* Right Eye */}
-      <g>
-        <circle cx="132" cy="80" r="6" fill="#2E1E14" />
-        <circle cx="130.2" cy="78" r="2" fill="#FFFFFF" />
-      </g>
-
       {/* Bear Forehead (SECRET MANAGER / CREATOR TRIGGER HITBOX — invisible generous touch area above eyes) */}
       <g
         onClick={(e) => {
@@ -551,6 +547,40 @@ export const BearMascotSvg: React.FC<BearMascotSvgProps> = ({
         aria-label="หน้าผากของน้องหมี (ผู้จัดการ และผู้สร้าง)"
       >
         <ellipse cx="110" cy="58" rx="26" ry="16" fill="transparent" />
+      </g>
+
+      {/* INTERACTIVE RIGHT-SIDE EYE — Opens 6-Item Quick Hub & Custom Link Slots */}
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenRightEyeQuickLinks?.();
+        }}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenRightEyeQuickLinks?.();
+          }
+        }}
+        aria-label="ศูนย์รวม 6 เมนูเตรียมพร้อมและช่องลิงก์ด่วน (ดวงตาข้างขวาของน้องหมี)"
+        className="cursor-pointer group focus:outline-none"
+      >
+        <title>ดวงตาข้างขวาน้องหมี: เปิดศูนย์รวม 6 ข้อมูลเตรียมพร้อมและช่องใส่ลิงก์</title>
+        <circle
+          cx="132"
+          cy="80"
+          r="9.5"
+          fill="none"
+          stroke="#EC92A8"
+          strokeWidth="1.6"
+          strokeDasharray="2.5 2"
+          className="opacity-0 transition-opacity duration-150 group-hover:opacity-95 group-focus-visible:opacity-95"
+        />
+        <circle cx="132" cy="80" r="6" fill="#2E1E14" />
+        <circle cx="130.2" cy="78" r="2" fill="#FFFFFF" />
+        <circle cx="134.1" cy="81.8" r="0.95" fill="#FDE68A" opacity="0.9" />
+        <circle cx="132" cy="80" r="14" fill="transparent" />
       </g>
 
       {/* Birthday Cake with Age Candle on top of Bear's Head (takes priority on birthdays, clickable to decorate!) */}

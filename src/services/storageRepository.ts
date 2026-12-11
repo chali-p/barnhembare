@@ -1,5 +1,6 @@
 import { createInitialAppState, createDefaultPermissions, INITIAL_MEMBERS } from '../data/initialData';
 import { ActionPermission, AppStateData, CustomAction } from '../types/routine';
+import { buildDefaultBearEyeQuickLinks, sanitizeBearEyeQuickLinks } from '../utils/quickLinks';
 import { sanitizeActionScheduleDays } from '../utils/scheduleEngine';
 
 const STORAGE_KEY = 'baan_nong_mee_routine_state_v1';
@@ -127,6 +128,14 @@ class LocalStorageRoutineRepository implements RoutineRepository {
           typeof parsed.settings?.googleSheetWebhookUrl === 'string'
             ? parsed.settings.googleSheetWebhookUrl
             : '',
+        bearEyeQuickLinks: (() => {
+          const sanitized = sanitizeBearEyeQuickLinks(
+            parsed.settings?.bearEyeQuickLinks as Record<string, unknown> | undefined
+          );
+          return Object.keys(sanitized).length > 0
+            ? sanitized
+            : buildDefaultBearEyeQuickLinks();
+        })(),
       };
 
       const rawMembers =

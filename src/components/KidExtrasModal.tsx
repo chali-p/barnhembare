@@ -76,6 +76,8 @@ interface KidExtrasModalProps {
   onDeleteRecord: (recordId: string) => void;
   onOpenChangePin: () => void;
   onClose: () => void;
+  initialCategory?: KidExtraCategory | null;
+  initialTab?: 'menu' | 'history' | 'checkin_history';
 }
 
 interface CategoryConfig {
@@ -279,9 +281,11 @@ export const KidExtrasModal: React.FC<KidExtrasModalProps> = ({
   onDeleteRecord,
   onOpenChangePin,
   onClose,
+  initialCategory = null,
+  initialTab = 'menu',
 }) => {
-  const [activeTab, setActiveTab] = useState<'menu' | 'history' | 'checkin_history'>('menu');
-  const [selectedCategory, setSelectedCategory] = useState<KidExtraCategory | null>(null);
+  const [activeTab, setActiveTab] = useState<'menu' | 'history' | 'checkin_history'>(initialTab);
+  const [selectedCategory, setSelectedCategory] = useState<KidExtraCategory | null>(initialCategory);
   const [historyFilter, setHistoryFilter] = useState<KidExtraCategory | 'all'>('all');
   const [checkInDateFilter, setCheckInDateFilter] = useState<string>('all');
   const [checkInMemberFilter, setCheckInMemberFilter] = useState<string>('all');

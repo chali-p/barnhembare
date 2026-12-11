@@ -8,6 +8,7 @@ import {
   TeamId,
 } from '../types/routine';
 import { INITIAL_CAREGIVERS } from '../utils/caregiverSchedule';
+import { buildDefaultBearEyeQuickLinks } from '../utils/quickLinks';
 
 export const ADMIN_DEFAULT_PIN = '9292';
 export const CREATOR_DEFAULT_PIN = '1629';
@@ -539,6 +540,7 @@ export function createInitialAppState(): AppStateData {
       googleSheetTitle: '',
       googleSheetUrl: '',
       googleSheetWebhookUrl: '',
+      bearEyeQuickLinks: buildDefaultBearEyeQuickLinks(),
     },
   };
 }

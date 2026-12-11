@@ -1,12 +1,13 @@
 # Security Specification — Baan Nong Mee Real-Time Firestore Sync
 
 ## 1. Data Invariants
-1. **Default-Deny Safety Net**: Every path outside `/households/baan-nong-mee/...` and `/admins/{uid}` is strictly denied (`allow read, write: if false`).
+1. **Default-Deny Safety Net**: Every path outside `/households/baan-nong-mee/...`, `/admins/{uid}`, and the explicitly matched LINE Rich Menu v2 collections (`users_v2`, `system_settings`, `morning_checkins_v2`, `supply_requests_v2`, `health_logs_v2`) is strictly denied (`allow read, write: if false`).
 2. **Scoped Household Boundary**: Only the dedicated household document ID `baan-nong-mee` is accessible by the shared house kiosk and caregiver phones (explicitly requested zero-login workflow with no Gmail sign-in on caregiver phones/kids' tablets). No cross-tenant household enumeration is permitted (`allow list` on `/households` is denied).
-3. **Zero PII & Zero Base64 Blobs in Firestore**: No emails, phone numbers, home addresses, or base64 photo blobs are stored in Firestore documents. Photo framing & saving stays strictly on-device.
+3. **Bounded Payloads & Size Caps**: Household documents store zero base64 blobs; LINE Rich Menu `supply_requests_v2` optional receipts are compressed JPEG thumbnails strictly capped at `<= 140000` chars.
 4. **Strict Schema & Size Blueprint**: Every write (`create` and `update`) must pass its dedicated `isValid[Entity]()` validator enforcing `hasAll()`, `hasOnly()`, strict types, regex IDs (`^[a-zA-Z0-9_\\-]+$`), and `.size()` caps on every string and array.
-5. **Immutable Fields & Temporal Integrity**: `id`, `caregiverId`, `memberId`, `clockInMs`, `unlockClockOutMs`, and `createdAt` cannot be modified after creation. Server timestamps (`request.time`) are required on `createdAt`/`updatedAt`.
+5. **Immutable Fields & Temporal Integrity**: `id`, `caregiverId`, `memberId`, `userId`, `clockInMs`, `unlockClockOutMs`, and `createdAt` cannot be modified after creation. Server timestamps (`request.time`) are required on `createdAt`/`updatedAt`.
 6. **Terminal State Locking**: Once a `caregiverLogs/{logId}` document reaches `status == 'completed'`, it cannot be reverted or modified by non-admin clients (only `sheetSynced` may be flipped from `false` to `true`, or overridden by a verified Google Admin).
+
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Shadow Field Injection on Caregiver Clock-In**: Creating `/households/baan-nong-mee/caregiverLogs/cg-1` with an extra field `{ isSuperAdmin: true }` → rejected by `hasOnly()`.

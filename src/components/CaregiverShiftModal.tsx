@@ -172,15 +172,18 @@ interface CaregiverShiftModalProps {
     reviewNote?: string
   ) => void;
   onDeleteDrivingOtRedemption?: (redemptionId: string) => void;
+  initialTab?: CaregiverModalTab;
 }
 
-type ModalTab =
+export type CaregiverModalTab =
   | 'attendance'
   | 'leave_advance'
   | 'schedule'
   | 'history'
   | 'action_perms'
   | 'driving_ot';
+
+type ModalTab = CaregiverModalTab;
 
 interface PendingAction {
   type: 'clock_in' | 'clock_out';
@@ -289,6 +292,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   onRequestDrivingOtRedemption,
   onReviewDrivingOtRedemption,
   onDeleteDrivingOtRedemption,
+  initialTab,
 }) => {
   // Doorway PIN Gate (always locked on open until an employee enters PIN)
   const [authenticatedCaregiverId, setAuthenticatedCaregiverId] = useState<string | null>(null);
@@ -298,9 +302,10 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
   const [gatePinShakeKey, setGatePinShakeKey] = useState(0);
 
   const attendanceEnabled = settings.caregiverAttendanceEnabled !== false;
-  const [activeTab, setActiveTab] = useState<ModalTab>(
-    attendanceEnabled ? 'attendance' : 'leave_advance'
-  );
+  const resolvedDefaultTab: ModalTab = !attendanceEnabled
+    ? 'leave_advance'
+    : initialTab ?? 'attendance';
+  const [activeTab, setActiveTab] = useState<ModalTab>(resolvedDefaultTab);
   const [addActionOpenInHub, setAddActionOpenInHub] = useState(false);
   const isHolidayMode = useMemo(() => isEffectiveHolidayMode(clock, settings), [clock, settings]);
   const [addActionZoneInHub, setAddActionZoneInHub] = useState<'school' | 'holiday'>(
@@ -429,7 +434,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setIsAdminSession(false);
       setGatePin('');
       setGatePinError('');
-      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
+      setActiveTab(resolvedDefaultTab);
       setSelectedAttendanceDate(clock.dateKey);
       setSubView({ kind: 'main' });
       setPinValue('');
@@ -769,7 +774,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setIsAdminSession(false);
       setGatePin('');
       setGatePinError('');
-      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
+      setActiveTab(resolvedDefaultTab);
       setSubView({ kind: 'main' });
       return;
     }
@@ -778,7 +783,7 @@ export const CaregiverShiftModal: React.FC<CaregiverShiftModalProps> = ({
       setAuthenticatedCaregiverId(null);
       setGatePin('');
       setGatePinError('');
-      setActiveTab(attendanceEnabled ? 'attendance' : 'leave_advance');
+      setActiveTab(resolvedDefaultTab);
       setSubView({ kind: 'main' });
       return;
     }

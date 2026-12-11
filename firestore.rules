@@ -101,6 +101,12 @@ service cloud.firestore {
           'googleSheetTitle',
           'googleSheetUrl',
           'googleSheetWebhookUrl',
+          'bearEyeLinkMorning',
+          'bearEyeLinkPurchase',
+          'bearEyeLinkHealth',
+          'bearEyeLinkAttendance',
+          'bearEyeLinkLeave',
+          'bearEyeLinkSettings',
           'mockTimeEnabled',
           'mockTimeDateString',
           'mockTimeDayOfWeek',
@@ -141,6 +147,12 @@ service cloud.firestore {
         && isOptionalString(data, 'googleSheetTitle', 120)
         && isOptionalString(data, 'googleSheetUrl', 300)
         && isOptionalString(data, 'googleSheetWebhookUrl', 300)
+        && isOptionalString(data, 'bearEyeLinkMorning', 300)
+        && isOptionalString(data, 'bearEyeLinkPurchase', 300)
+        && isOptionalString(data, 'bearEyeLinkHealth', 300)
+        && isOptionalString(data, 'bearEyeLinkAttendance', 300)
+        && isOptionalString(data, 'bearEyeLinkLeave', 300)
+        && isOptionalString(data, 'bearEyeLinkSettings', 300)
         && isOptionalBool(data, 'mockTimeEnabled')
         && isOptionalString(data, 'mockTimeDateString', 16)
         && isOptionalNumber(data, 'mockTimeDayOfWeek')
@@ -823,6 +835,156 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidUserV2(data, userId) {
+      return data.keys().hasAll(['id', 'nickname', 'role', 'pin', 'createdAt'])
+        && data.keys().hasOnly(['id', 'nickname', 'role', 'pin', 'createdAt'])
+        && data.id == userId
+        && isValidId(data.id)
+        && data.id.size() <= 80
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.role in ['kid', 'staff']
+        && isValidPin(data.pin)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemSettingsV2(data, settingId) {
+      return data.keys().hasAll([
+          'id',
+          'wakeupAllowedMode',
+          'wakeupAllowedDays',
+          'wakeupEnabled',
+          'shoppingEnabled',
+          'healthEnabled',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'wakeupAllowedMode',
+          'wakeupAllowedDays',
+          'wakeupEnabled',
+          'shoppingEnabled',
+          'healthEnabled',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.id == settingId
+        && data.id == 'kid_controls'
+        && data.wakeupAllowedMode in ['sunday_only', 'everyday', 'custom_days']
+        && data.wakeupAllowedDays is list
+        && data.wakeupAllowedDays.size() <= 7
+        && (data.wakeupAllowedDays.size() == 0 || (data.wakeupAllowedDays[0] is number && data.wakeupAllowedDays[0] >= 0 && data.wakeupAllowedDays[0] <= 6))
+        && data.wakeupEnabled is bool
+        && data.shoppingEnabled is bool
+        && data.healthEnabled is bool
+        && isOptionalString(data, 'updatedBy', 40)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMorningCheckInV2(data, checkinId) {
+      return data.keys().hasAll(['id', 'userId', 'nickname', 'wakeUpTime', 'dateKey', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'nickname', 'wakeUpTime', 'dateKey', 'note', 'createdAt'])
+        && data.id == checkinId
+        && isValidId(data.id)
+        && data.id.size() <= 80
+        && isValidId(data.userId)
+        && data.userId.size() <= 80
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && isValidTimeHHMM(data.wakeUpTime)
+        && isValidDateKey(data.dateKey)
+        && isOptionalString(data, 'note', 160)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupplyRequestV2(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'nickname',
+          'itemName',
+          'quantity',
+          'dateKey',
+          'timeString',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'nickname',
+          'itemName',
+          'quantity',
+          'estimatedPrice',
+          'receiptImageUrl',
+          'note',
+          'dateKey',
+          'timeString',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == requestId
+        && isValidId(data.id)
+        && data.id.size() <= 80
+        && isValidId(data.userId)
+        && data.userId.size() <= 80
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120
+        && data.quantity is string && data.quantity.size() >= 1 && data.quantity.size() <= 40
+        && (!('estimatedPrice' in data) || (data.estimatedPrice is number && data.estimatedPrice >= 0 && data.estimatedPrice <= 1000000))
+        && isOptionalString(data, 'receiptImageUrl', 140000)
+        && isOptionalString(data, 'note', 300)
+        && isValidDateKey(data.dateKey)
+        && isValidTimeHHMM(data.timeString)
+        && data.status in ['pending', 'approved', 'purchased']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealthLogV2(data, logId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'nickname',
+          'weightKg',
+          'heightCm',
+          'monthKey',
+          'dateKey',
+          'timeString',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'nickname',
+          'weightKg',
+          'heightCm',
+          'symptoms',
+          'monthKey',
+          'dateKey',
+          'timeString',
+          'createdAt'
+        ])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.id.size() <= 80
+        && isValidId(data.userId)
+        && data.userId.size() <= 80
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.weightKg is number && data.weightKg >= 1 && data.weightKg <= 300
+        && data.heightCm is number && data.heightCm >= 30 && data.heightCm <= 260
+        && isOptionalString(data, 'symptoms', 400)
+        && isValidMonthKey(data.monthKey)
+        && isValidDateKey(data.dateKey)
+        && isValidTimeHHMM(data.timeString)
+        && data.createdAt is timestamp;
+    }
+
+
     // -------------------------------------------------------------------------
     // Admin Allowlist Collection
     // -------------------------------------------------------------------------
@@ -866,6 +1028,12 @@ service cloud.firestore {
             'googleSheetTitle',
             'googleSheetUrl',
             'googleSheetWebhookUrl',
+            'bearEyeLinkMorning',
+            'bearEyeLinkPurchase',
+            'bearEyeLinkHealth',
+            'bearEyeLinkAttendance',
+            'bearEyeLinkLeave',
+            'bearEyeLinkSettings',
             'mockTimeEnabled',
             'mockTimeDateString',
             'mockTimeDayOfWeek',
@@ -1317,6 +1485,69 @@ service cloud.firestore {
           );
         allow delete: if isHouseWorkspace(householdId) && isValidId(redemptionId);
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // LINE Official Account Rich Menu Dedicated Collections (v2)
+    // Isolated from /households/baan-nong-mee so existing main app data stays untouched.
+    // -------------------------------------------------------------------------
+    match /users_v2/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId)
+        && isValidUserV2(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if isVerifiedAdmin();
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if settingId == 'kid_controls';
+      allow list: if false;
+      allow create, update: if settingId == 'kid_controls'
+        && isValidSystemSettingsV2(incoming(), settingId)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /morning_checkins_v2/{checkinId} {
+      allow get: if isValidId(checkinId);
+      allow list: if true;
+      allow create: if isValidId(checkinId)
+        && isValidMorningCheckInV2(incoming(), checkinId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(checkinId);
+    }
+
+    match /supply_requests_v2/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if true;
+      allow create: if isValidId(requestId)
+        && isValidSupplyRequestV2(incoming(), requestId)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isValidSupplyRequestV2(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isVerifiedAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+      allow delete: if isValidId(requestId);
+    }
+
+    match /health_logs_v2/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if true;
+      allow create: if isValidId(logId)
+        && isValidHealthLogV2(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId);
     }
   }
 }

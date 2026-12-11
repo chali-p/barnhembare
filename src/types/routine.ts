@@ -185,6 +185,16 @@ export type FestivalThemeOverride =
   | 'fathers_day'
   | 'christmas';
 
+export type BearEyeQuickLinkKey =
+  | 'morning_checkin'
+  | 'purchase_request'
+  | 'health_update'
+  | 'staff_attendance'
+  | 'staff_leave'
+  | 'action_settings';
+
+export type BearEyeQuickLinks = Partial<Record<BearEyeQuickLinkKey, string>>;
+
 export interface AppSettings {
   dayMode: DayMode;
   holidaySubMode: HolidaySubMode;
@@ -213,6 +223,7 @@ export interface AppSettings {
   googleSheetTitle: string; // Friendly title of the linked Google Spreadsheet
   googleSheetUrl: string; // Direct URL to open the linked Google Spreadsheet
   googleSheetWebhookUrl: string; // Optional Google Apps Script Web App URL (no Gmail sign-in required!)
+  bearEyeQuickLinks?: BearEyeQuickLinks; // Editable custom links for the 6 right-eye hub items
 }
 
 export type CaregiverShiftCode = 'A' | 'B' | 'C' | 'D';
@@ -498,3 +509,80 @@ export interface ActionDefinition {
   ruleEndTime?: string;
   ruleWindowLabel?: string;
 }
+
+// ---------------------------------------------------------------------------
+// LINE OA Rich Menu Standalone Pages (?page=...) & Dedicated Firestore v2 Types
+// ---------------------------------------------------------------------------
+
+export type LinePageParam =
+  | 'register'
+  | 'wakeup'
+  | 'shopping'
+  | 'health'
+  | 'attendance'
+  | 'leave'
+  | 'settings';
+
+export type UserV2Role = 'kid' | 'staff';
+
+export interface UserV2Record {
+  id: string;
+  nickname: string;
+  role: UserV2Role;
+  pin: string;
+  createdAtMs?: number;
+}
+
+export type WakeupAllowedMode = 'sunday_only' | 'everyday' | 'custom_days';
+
+export interface SystemSettingsV2 {
+  id: 'kid_controls';
+  wakeupAllowedMode: WakeupAllowedMode;
+  wakeupAllowedDays: number[]; // 0 = Sun, 1 = Mon, ..., 6 = Sat (default: [0] Sunday only)
+  wakeupEnabled: boolean;
+  shoppingEnabled: boolean;
+  healthEnabled: boolean;
+  updatedBy?: string;
+  updatedAtMs?: number;
+}
+
+export interface MorningCheckInV2Record {
+  id: string;
+  userId: string;
+  nickname: string;
+  wakeUpTime: string; // HH:MM
+  dateKey: string; // YYYY-MM-DD
+  note?: string;
+  createdAtMs?: number;
+}
+
+export type SupplyRequestV2Status = 'pending' | 'approved' | 'purchased';
+
+export interface SupplyRequestV2Record {
+  id: string;
+  userId: string;
+  nickname: string;
+  itemName: string;
+  quantity: string;
+  estimatedPrice?: number;
+  receiptImageUrl?: string;
+  note?: string;
+  dateKey: string; // YYYY-MM-DD
+  timeString: string; // HH:MM
+  status: SupplyRequestV2Status;
+  createdAtMs?: number;
+}
+
+export interface HealthLogV2Record {
+  id: string;
+  userId: string;
+  nickname: string;
+  weightKg: number;
+  heightCm: number;
+  symptoms?: string;
+  monthKey: string; // YYYY-MM
+  dateKey: string; // YYYY-MM-DD
+  timeString: string; // HH:MM
+  createdAtMs?: number;
+}
+

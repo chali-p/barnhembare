@@ -7,12 +7,14 @@ import { ActionSettingsModal } from './components/ActionSettingsModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminAccountRole, AdminPinModal } from './components/AdminPinModal';
 import { BearMascotHero, BearMascotSvg } from './components/BearMascotHero';
+import { BearEyeQuickLinksModal } from './components/BearEyeQuickLinksModal';
 import { BearUsageGuideModal } from './components/BearUsageGuideModal';
 import { BirthdayCakeFollower } from './components/BirthdayCakeFollower';
 import { BirthdayCakeModal } from './components/BirthdayCakeModal';
 import {
   CaregiverAttendanceSubmissionMeta,
   CaregiverAttendanceSyncResult,
+  CaregiverModalTab,
   CaregiverShiftModal,
 } from './components/CaregiverShiftModal';
 import { ChangePinModal } from './components/ChangePinModal';
@@ -29,6 +31,7 @@ import {
   KidExtraSubmissionPayload,
 } from './components/KidExtrasModal';
 import { LaundryScheduleModal } from './components/LaundryScheduleModal';
+import { LineRichMenuApp } from './components/line/LineRichMenuApp';
 import { MockTimeModal } from './components/MockTimeModal';
 import {
   OffHoursModal,
@@ -130,6 +133,8 @@ import {
   ActionPermission,
   AppSettings,
   AppStateData,
+  BearEyeQuickLinkKey,
+  BearEyeQuickLinks,
   BirthdayCakeDesign,
   BuiltInActionId,
   Caregiver,
@@ -143,13 +148,16 @@ import {
   DrivingOtLog,
   DrivingOtRedemption,
   FaqItem,
+  KidExtraCategory,
   KidExtraRecord,
+  LinePageParam,
   Member,
   OffHoursDailySummary,
   OffHoursLog,
   OffHoursOtp,
   PhoneStatus,
 } from './types/routine';
+import { BEAR_EYE_QUICK_LINK_KEYS } from './utils/quickLinks';
 import {
   computeDriverOtSummary,
   DRIVING_OT_HOURS_PER_DAY,
@@ -180,7 +188,23 @@ import {
   resolveBuiltInFineConfig,
 } from './utils/scheduleEngine';
 
+const VALID_LINE_PAGES: LinePageParam[] = [
+  'register',
+  'wakeup',
+  'shopping',
+  'health',
+  'attendance',
+  'leave',
+  'settings',
+];
+
 export default function App() {
+  const [linePageParam] = useState<LinePageParam | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('page')?.trim() ?? '';
+    return (VALID_LINE_PAGES as string[]).includes(raw) ? (raw as LinePageParam) : null;
+  });
+
   // Single central source of truth persisted to LocalStorage (Supabase-ready adapter)
   const [state, setState] = useState<AppStateData>(() => routineRepository.loadState());
   const [now, setNow] = useState<Date>(() => new Date());
@@ -194,11 +218,18 @@ export default function App() {
   } | null>(null);
   const [permissionConfigAction, setPermissionConfigAction] = useState<ActionDefinition | null>(null);
   const [caregiverModalOpen, setCaregiverModalOpen] = useState(false);
+  const [caregiverInitialTab, setCaregiverInitialTab] = useState<CaregiverModalTab | undefined>(
+    undefined
+  );
+  const [rightEyeModalOpen, setRightEyeModalOpen] = useState(false);
   const [birthdayModalCakeKey, setBirthdayModalCakeKey] = useState<string | null>(null);
   const [quickQaOpen, setQuickQaOpen] = useState(false);
   const [usageGuideOpen, setUsageGuideOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [kidExtrasOpen, setKidExtrasOpen] = useState(false);
+  const [kidExtrasInitialCategory, setKidExtrasInitialCategory] = useState<KidExtraCategory | null>(
+    null
+  );
   const [actionSettingsOpen, setActionSettingsOpen] = useState(false);
   const [offHoursOpen, setOffHoursOpen] = useState(false);
   const [drivingOtModalOpen, setDrivingOtModalOpen] = useState(false);
@@ -888,8 +919,10 @@ export default function App() {
         prev.settings.caregiverEarlyUnlockIds === nextSettings.caregiverEarlyUnlockIds &&
         prev.settings.caregiverBlockedLeaveDates === nextSettings.caregiverBlockedLeaveDates &&
         prev.settings.caregiverBlockedLeaveNote === nextSettings.caregiverBlockedLeaveNote &&
+        prev.settings.googleSheetTitle === nextSettings.googleSheetTitle &&
         prev.settings.googleSheetUrl === nextSettings.googleSheetUrl &&
-        prev.settings.googleSheetWebhookUrl === nextSettings.googleSheetWebhookUrl;
+        prev.settings.googleSheetWebhookUrl === nextSettings.googleSheetWebhookUrl &&
+        prev.settings.bearEyeQuickLinks === nextSettings.bearEyeQuickLinks;
       if (!onlyMockChanged) {
         void saveHouseConfigToCloud(nextSettings);
       }
@@ -899,6 +932,53 @@ export default function App() {
       };
     });
   }, []);
+
+  const handleLaunchRightEyeHubAction = useCallback((key: BearEyeQuickLinkKey) => {
+    setRightEyeModalOpen(false);
+    switch (key) {
+      case 'morning_checkin':
+        setIsBearExpanded(true);
+        break;
+      case 'purchase_request':
+        setKidExtrasInitialCategory('purchase_request');
+        setKidExtrasOpen(true);
+        break;
+      case 'health_update':
+        setKidExtrasInitialCategory('health_metrics');
+        setKidExtrasOpen(true);
+        break;
+      case 'staff_attendance':
+        setCaregiverInitialTab('attendance');
+        setCaregiverModalOpen(true);
+        break;
+      case 'staff_leave':
+        setCaregiverInitialTab('leave_advance');
+        setCaregiverModalOpen(true);
+        break;
+      case 'action_settings':
+        setActionSettingsOpen(true);
+        break;
+    }
+  }, []);
+
+  // Support direct ?hub=<key> deep-links saved from the bear right-eye modal
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hubParam = params.get('hub');
+    if (!hubParam) return;
+    if (hubParam === 'all') {
+      setRightEyeModalOpen(true);
+    } else if ((BEAR_EYE_QUICK_LINK_KEYS as string[]).includes(hubParam)) {
+      handleLaunchRightEyeHubAction(hubParam as BearEyeQuickLinkKey);
+    } else {
+      return;
+    }
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // Ignore history errors in sandboxed iframes
+    }
+  }, [handleLaunchRightEyeHubAction]);
 
   const handleSelectScheduleMode = useCallback(
     (mode: ActiveScheduleMode) => {
@@ -1170,49 +1250,79 @@ export default function App() {
         state.caregiverLeaves
       );
       const cgStatus = scheduleEval.statuses.find((s) => s.caregiver.id === caregiver.id);
-      if (!cgStatus) {
+      const isCustomLineStaff = !cgStatus && caregiver.id.startsWith('u_');
+      if (!cgStatus && !isCustomLineStaff) {
         return failResult('ไม่พบข้อมูลพี่เลี้ยงในระบบ');
       }
-      if (cgStatus.activeLeaveToday) {
-        return failResult(
-          `${caregiver.nickname} มีรายการลางานที่อนุมัติแล้ววันนี้ ไม่สามารถกดเข้างานได้`
+
+      let assignedShift: CaregiverShiftCode = shiftCode;
+      let isUnlockedEarly = false;
+      let isReplacementShift = false;
+      let replacingNickname: string | undefined;
+      let unlockClockOutMs: number;
+
+      if (cgStatus) {
+        if (cgStatus.activeLeaveToday) {
+          return failResult(
+            `${caregiver.nickname} มีรายการลางานที่อนุมัติแล้ววันนี้ ไม่สามารถกดเข้างานได้`
+          );
+        }
+        if (!cgStatus.authorizedShift) {
+          return failResult(
+            `วันนี้เป็นวันหยุดประจำสัปดาห์ของ ${caregiver.nickname} ตามตารางงาน`
+          );
+        }
+
+        assignedShift = cgStatus.authorizedShift;
+        if (shiftCode !== assignedShift) {
+          return failResult(
+            `กรุณากดเข้างานตามตารางกะของวันนี้ (${CAREGIVER_SHIFTS[assignedShift].label})`
+          );
+        }
+
+        const shiftWin = getShiftWindowMsForDate(targetDateKey, assignedShift);
+        isUnlockedEarly = cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs;
+        if (!cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs) {
+          return failResult(
+            `ยังไม่ถึงเวลาเข้า${CAREGIVER_SHIFTS[assignedShift].label} (เปิดให้กดเวลา ${formatTimeFromMs(
+              shiftWin.openAtMs
+            )} น.)`
+          );
+        }
+        if (effectiveNowMs > shiftWin.endMs) {
+          return failResult(
+            `หมดเวลาเข้างาน${CAREGIVER_SHIFTS[assignedShift].label} ของวันนี้แล้ว (${CAREGIVER_SHIFTS[assignedShift].timeRange})`
+          );
+        }
+
+        isReplacementShift = Boolean(cgStatus.replacementShift && !cgStatus.scheduledShift);
+        replacingNickname = cgStatus.replacingNickname ?? undefined;
+        unlockClockOutMs = computeCaregiverUnlockClockOutMs(
+          effectiveNowMs,
+          targetDateKey,
+          assignedShift,
+          cgStatus.isEarlyUnlockedToday
         );
-      }
-      if (!cgStatus.authorizedShift) {
-        return failResult(
-          `วันนี้เป็นวันหยุดประจำสัปดาห์ของ ${caregiver.nickname} ตามตารางงาน`
+      } else {
+        const hasApprovedLeaveToday = state.caregiverLeaves.some(
+          (l) =>
+            l.caregiverId === caregiver.id &&
+            l.status === 'approved' &&
+            l.dates.includes(targetDateKey)
+        );
+        if (hasApprovedLeaveToday) {
+          return failResult(
+            `${caregiver.nickname} มีรายการลางานที่อนุมัติแล้ววันนี้ ไม่สามารถกดเข้างานได้`
+          );
+        }
+        unlockClockOutMs = computeCaregiverUnlockClockOutMs(
+          effectiveNowMs,
+          targetDateKey,
+          assignedShift,
+          false
         );
       }
 
-      const assignedShift = cgStatus.authorizedShift;
-      if (shiftCode !== assignedShift) {
-        return failResult(
-          `กรุณากดเข้างานตามตารางกะของวันนี้ (${CAREGIVER_SHIFTS[assignedShift].label})`
-        );
-      }
-
-      const shiftWin = getShiftWindowMsForDate(targetDateKey, assignedShift);
-      const isUnlockedEarly = cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs;
-      if (!cgStatus.isEarlyUnlockedToday && effectiveNowMs < shiftWin.openAtMs) {
-        return failResult(
-          `ยังไม่ถึงเวลาเข้า${CAREGIVER_SHIFTS[assignedShift].label} (เปิดให้กดเวลา ${formatTimeFromMs(
-            shiftWin.openAtMs
-          )} น.)`
-        );
-      }
-      if (effectiveNowMs > shiftWin.endMs) {
-        return failResult(
-          `หมดเวลาเข้างาน${CAREGIVER_SHIFTS[assignedShift].label} ของวันนี้แล้ว (${CAREGIVER_SHIFTS[assignedShift].timeRange})`
-        );
-      }
-
-      const isReplacementShift = Boolean(cgStatus.replacementShift && !cgStatus.scheduledShift);
-      const unlockClockOutMs = computeCaregiverUnlockClockOutMs(
-        effectiveNowMs,
-        targetDateKey,
-        assignedShift,
-        cgStatus.isEarlyUnlockedToday
-      );
       const logId = `cglog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const photoThumb = meta.photoDataUrl
         ? await createLogPhotoThumbnail(meta.photoDataUrl, 240)
@@ -1222,8 +1332,8 @@ export default function App() {
         : undefined;
 
       const baseNote =
-        isReplacementShift && cgStatus.replacingNickname
-          ? `เข้าแทนกะ (${cgStatus.replacingNickname})`
+        isReplacementShift && replacingNickname
+          ? `เข้าแทนกะ (${replacingNickname})`
           : isSwapShift
           ? 'แลกกะ / เข้าแทน'
           : meta.method === 'camera'
@@ -3231,9 +3341,13 @@ export default function App() {
                 birthdayCakes={state.birthdayCakes}
                 festivalOverride={state.settings.festivalThemeOverride}
                 onTummyClick={() => setIsBearExpanded((prev) => !prev)}
-                onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                onOpenCaregiverModal={() => {
+                  setCaregiverInitialTab(undefined);
+                  setCaregiverModalOpen(true);
+                }}
                 onOpenFestivalPicker={() => setFestivalModalOpen(true)}
                 onOpenDrivingOt={() => setDrivingOtModalOpen(true)}
+                onOpenRightEyeQuickLinks={() => setRightEyeModalOpen(true)}
                 onOpenQuickQa={() => setQuickQaOpen(true)}
                 onOpenUsageGuide={() => setUsageGuideOpen(true)}
                 onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -3270,9 +3384,13 @@ export default function App() {
                         festivalOverride={state.settings.festivalThemeOverride}
                         compact
                         onTummyClick={() => setIsBearExpanded((prev) => !prev)}
-                        onOpenCaregiverModal={() => setCaregiverModalOpen(true)}
+                        onOpenCaregiverModal={() => {
+                          setCaregiverInitialTab(undefined);
+                          setCaregiverModalOpen(true);
+                        }}
                         onOpenFestivalPicker={() => setFestivalModalOpen(true)}
                         onOpenDrivingOt={() => setDrivingOtModalOpen(true)}
+                        onOpenRightEyeQuickLinks={() => setRightEyeModalOpen(true)}
                         onOpenQuickQa={() => setQuickQaOpen(true)}
                         onOpenUsageGuide={() => setUsageGuideOpen(true)}
                         onOpenBirthdayCake={(cakeKey) => setBirthdayModalCakeKey(cakeKey)}
@@ -3304,7 +3422,10 @@ export default function App() {
                     }}
                     onSelectMemberForAction={handleSelectMemberForAction}
                     onOpenLaundrySchedule={() => setLaundryModalOpen(true)}
-                    onOpenKidExtras={() => setKidExtrasOpen(true)}
+                    onOpenKidExtras={() => {
+                      setKidExtrasInitialCategory(null);
+                      setKidExtrasOpen(true);
+                    }}
                     onOpenActionSettings={() => setActionSettingsOpen(true)}
                     onSelectScheduleMode={handleSelectScheduleMode}
                     onAddCaregiverLeave={handleAddCaregiverLeave}
@@ -3318,6 +3439,7 @@ export default function App() {
           {/* Caregiver Bear Calendar Clock-In / Clock-Out (8-hour rule), 30-Day Leave, Urgent 10s Leave, Action Permissions & Admin Hub */}
           <CaregiverShiftModal
             open={caregiverModalOpen}
+            initialTab={caregiverInitialTab}
             members={state.members}
             caregivers={state.caregivers}
             caregiverLogs={state.caregiverLogs}
@@ -3333,7 +3455,10 @@ export default function App() {
             hasZeroLoginWebhook={hasZeroLoginWebhook}
             sharedSheetViewUrl={effectiveSheetViewUrl}
             googleUserEmail={googleUserEmail}
-            onClose={() => setCaregiverModalOpen(false)}
+            onClose={() => {
+              setCaregiverModalOpen(false);
+              setCaregiverInitialTab(undefined);
+            }}
             onLogoutToBearHome={() => {
               setCaregiverModalOpen(false);
               setIsBearExpanded(false);
@@ -3466,16 +3591,46 @@ export default function App() {
               clock={clock}
               internetTimeOffsetMs={internetTimeOffsetMs}
               internetTimeSynced={internetTimeSynced}
+              initialCategory={kidExtrasInitialCategory}
               onSubmitRecord={handleAddKidExtraRecord}
               onUpdateRecordStatus={handleUpdateKidExtraRecordStatus}
               onDeleteRecord={handleDeleteKidExtraRecord}
               onOpenChangePin={() => {
                 setKidExtrasOpen(false);
+                setKidExtrasInitialCategory(null);
                 setChangePinOpen(true);
               }}
-              onClose={() => setKidExtrasOpen(false)}
+              onClose={() => {
+                setKidExtrasOpen(false);
+                setKidExtrasInitialCategory(null);
+              }}
             />
           )}
+
+          {/* Right-Eye 6-Item Quick Hub & Editable Links Modal */}
+          <BearEyeQuickLinksModal
+            open={rightEyeModalOpen}
+            clock={clock}
+            schedule={schedule}
+            members={state.members}
+            logs={state.logs}
+            caregivers={state.caregivers}
+            caregiverLogs={state.caregiverLogs}
+            caregiverLeaves={state.caregiverLeaves}
+            kidExtraRecords={state.kidExtraRecords}
+            permissions={state.permissions}
+            customActions={state.customActions}
+            settings={state.settings}
+            onClose={() => setRightEyeModalOpen(false)}
+            onSaveQuickLinks={(nextLinks: BearEyeQuickLinks) => {
+              handleUpdateSettings((prev) => ({
+                ...prev,
+                bearEyeQuickLinks: nextLinks,
+              }));
+            }}
+            onLaunchAction={handleLaunchRightEyeHubAction}
+            onNotify={(msg) => setToastMessage(msg)}
+          />
 
           {/* Quick Q&A Modal triggered by tapping bear's left hind paw */}
           <QuickQaModal
@@ -3616,7 +3771,25 @@ export default function App() {
 
   return (
     <div className="@container w-full min-h-dvh relative">
-      {appContent}
+      {linePageParam ? (
+        <LineRichMenuApp
+          initialPage={linePageParam}
+          caregivers={state.caregivers}
+          caregiverLogs={state.caregiverLogs}
+          caregiverLeaves={state.caregiverLeaves}
+          clock={clock}
+          settings={state.settings}
+          internetTimeOffsetMs={internetTimeOffsetMs}
+          internetTimeSynced={internetTimeSynced}
+          onClockIn={handleCaregiverClockIn}
+          onClockOut={handleCaregiverClockOut}
+          onAddCaregiverLeave={handleAddCaregiverLeave}
+          onUpdateCaregiverLeave={handleUpdateCaregiverLeave}
+          onDeleteCaregiverLeave={handleDeleteCaregiverLeave}
+        />
+      ) : (
+        appContent
+      )}
     </div>
   );
 }
